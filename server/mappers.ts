@@ -1,0 +1,260 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type {
+  Artwork,
+  Artist,
+  Auction,
+  DashboardData,
+  NewsEvent,
+  PlayerProperty,
+  Property,
+  SaveSummary,
+  Transaction,
+  WeeklyReport,
+} from '../shared/types.js';
+import type { Row } from './db.js';
+
+export function mapSave(row: Row): SaveSummary {
+  return {
+    id: String(row.id),
+    galleryName: String(row.gallery_name),
+    ownerName: String(row.owner_name),
+    monogram: String(row.monogram),
+    accent: String(row.accent),
+    philosophy: String(row.philosophy),
+    specialization: String(row.specialization),
+    week: Number(row.week),
+    gameDate: String(row.game_date),
+    cash: Number(row.cash),
+    reputation: Number(row.reputation_commercial),
+    settings: JSON.parse(String(row.settings)) as SaveSummary['settings'],
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function mapProperty(row: Row): Property {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    address: String(row.address),
+    borough: String(row.borough),
+    neighborhood: String(row.neighborhood),
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    price: Number(row.price),
+    monthlyRent: Number(row.monthly_rent),
+    deposit: Number(row.deposit),
+    area: Number(row.area),
+    rooms: Number(row.rooms),
+    floors: Number(row.floors),
+    ceilingHeight: Number(row.ceiling_height),
+    luminosity: Number(row.luminosity),
+    storefront: Boolean(row.storefront),
+    condition: String(row.condition),
+    exhibitionPotential: Number(row.exhibition_potential),
+    renovationCost: Number(row.renovation_cost),
+    monthlyCost: Number(row.monthly_cost),
+    status: row.status as Property['status'],
+  };
+}
+
+export function mapArtwork(row: Row): Artwork {
+  return {
+    id: String(row.id),
+    artistId: String(row.artist_id),
+    artistName: String(row.artist_name ?? ''),
+    title: String(row.title),
+    year: Number(row.year),
+    category: String(row.category),
+    subcategory: String(row.subcategory),
+    movement: String(row.movement),
+    themes: JSON.parse(String(row.themes)) as string[],
+    technique: String(row.technique),
+    width: Number(row.width),
+    height: Number(row.height),
+    materials: String(row.materials),
+    edition: String(row.edition),
+    authenticity: String(row.authenticity),
+    provenance: String(row.provenance),
+    condition: Number(row.condition),
+    currentValue: Number(row.current_value),
+    historicalValue: Number(row.historical_value),
+    purchasePrice: row.purchase_price === null ? null : Number(row.purchase_price),
+    askingPrice: row.asking_price === null ? null : Number(row.asking_price),
+    owner: String(row.owner),
+    location: String(row.location),
+    availability: row.availability as Artwork['availability'],
+    imageSeed: Number(row.image_seed),
+    createdWeek: Number(row.created_week),
+  };
+}
+
+export function mapArtist(row: Row): Artist {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    birthYear: Number(row.birth_year),
+    deathYear: row.death_year === null ? null : Number(row.death_year),
+    nationality: String(row.nationality),
+    biography: String(row.biography),
+    movement: String(row.movement),
+    category: String(row.category),
+    reputation: Number(row.reputation),
+    popularity: Number(row.popularity),
+    quotation: Number(row.quotation),
+    rarity: Number(row.rarity),
+    productivity: Number(row.productivity),
+    artworkCount: row.artwork_count === undefined ? undefined : Number(row.artwork_count),
+  };
+}
+
+const artworkSelect = `
+  SELECT a.*, ar.name AS artist_name
+  FROM artworks a
+  JOIN artists ar ON ar.id = a.artist_id
+`;
+
+export function getArtwork(database: DatabaseSync, saveId: string, artworkId: string): Artwork | null {
+  const row = database.prepare(`${artworkSelect} WHERE a.save_id = ? AND a.id = ?`).get(saveId, artworkId) as Row | undefined;
+  return row ? mapArtwork(row) : null;
+}
+
+export function getDashboard(database: DatabaseSync, saveId: string): DashboardData {
+  const saveRow = database.prepare('SELECT * FROM saves WHERE id = ?').get(saveId) as Row | undefined;
+  if (!saveRow) throw new Error('SAVE_NOT_FOUND');
+  const save = mapSave(saveRow);
+
+  const propertyRows = database.prepare(`
+    SELECT pp.id AS player_property_id, pp.property_id, pp.tenure, pp.acquired_week,
+      pp.paid_amount, pp.monthly_obligation, p.*
+    FROM player_properties pp
+    JOIN properties p ON p.id = pp.property_id
+    WHERE pp.save_id = ?
+    ORDER BY pp.acquired_week DESC
+  `).all(saveId) as Row[];
+  const properties: PlayerProperty[] = propertyRows.map((row) => ({
+    id: String(row.player_property_id),
+    propertyId: String(row.property_id),
+    tenure: row.tenure as PlayerProperty['tenure'],
+    acquiredWeek: Number(row.acquired_week),
+    paidAmount: Number(row.paid_amount),
+    monthlyObligation: Number(row.monthly_obligation),
+    property: mapProperty(row),
+  }));
+
+  const inventory = database.prepare(`
+    SELECT COUNT(*) AS count, COALESCE(SUM(current_value), 0) AS value
+    FROM artworks WHERE save_id = ? AND owner = 'player'
+  `).get(saveId) as Row;
+  const realEstateValue = properties
+    .filter((item) => item.tenure === 'purchase')
+    .reduce((total, item) => total + item.property.price, 0);
+  const monthlyObligations = properties.reduce(
+    (total, item) => total + item.monthlyObligation + item.property.monthlyCost,
+    0,
+  );
+  const inventoryValue = Number(inventory.value);
+  const cash = Number(saveRow.cash);
+
+  const transactionRows = database.prepare(`
+    SELECT t.*, a.title AS artwork_title FROM transactions t
+    LEFT JOIN artworks a ON a.id = t.artwork_id
+    WHERE t.save_id = ? ORDER BY t.rowid DESC LIMIT 8
+  `).all(saveId) as Row[];
+  const recentTransactions = transactionRows.map(mapTransaction);
+
+  const newsRows = database.prepare('SELECT * FROM news WHERE save_id = ? ORDER BY rowid DESC LIMIT 6').all(saveId) as Row[];
+  const reportRows = database.prepare('SELECT * FROM weekly_reports WHERE save_id = ? ORDER BY week DESC LIMIT 12').all(saveId) as Row[];
+  const indexRows = database.prepare(`
+    SELECT category, value, change FROM market_indices
+    WHERE save_id = ? AND week = (SELECT MAX(week) FROM market_indices WHERE save_id = ?)
+    ORDER BY category
+  `).all(saveId, saveId) as Row[];
+
+  return {
+    save,
+    properties,
+    metrics: {
+      cash,
+      inventoryValue,
+      artworkCount: Number(inventory.count),
+      realEstateValue,
+      debt: Math.max(0, -cash),
+      netWorth: cash + inventoryValue + realEstateValue,
+      weeklyCashFlow: reportRows.length > 0 ? Number(reportRows[0].ending_cash) - Number(reportRows[0].starting_cash) : 0,
+      monthlyObligations,
+    },
+    reputation: {
+      commercial: Number(saveRow.reputation_commercial),
+      artistic: Number(saveRow.reputation_artistic),
+      collectors: Number(saveRow.reputation_collectors),
+      critics: Number(saveRow.reputation_critics),
+      international: Number(saveRow.reputation_international),
+    },
+    recentTransactions,
+    recentNews: newsRows.map(mapNews),
+    reports: reportRows.map(mapReport).reverse(),
+    marketIndices: indexRows.map((row) => ({
+      category: String(row.category),
+      value: Number(row.value),
+      change: Number(row.change),
+    })),
+  };
+}
+
+export function mapTransaction(row: Row): Transaction {
+  return {
+    id: String(row.id),
+    week: Number(row.week),
+    gameDate: String(row.game_date),
+    type: String(row.type),
+    amount: Number(row.amount),
+    counterparty: String(row.counterparty),
+    description: String(row.description),
+    artworkId: row.artwork_id === null ? null : String(row.artwork_id),
+    artworkTitle: row.artwork_title ?? null,
+  };
+}
+
+export function mapNews(row: Row): NewsEvent {
+  return {
+    id: String(row.id),
+    week: Number(row.week),
+    gameDate: String(row.game_date),
+    category: String(row.category),
+    headline: String(row.headline),
+    body: String(row.body),
+    tone: row.tone as NewsEvent['tone'],
+  };
+}
+
+export function mapReport(row: Row): WeeklyReport {
+  return {
+    week: Number(row.week),
+    gameDate: String(row.game_date),
+    startingCash: Number(row.starting_cash),
+    endingCash: Number(row.ending_cash),
+    salesRevenue: Number(row.sales_revenue),
+    purchaseCosts: Number(row.purchase_costs),
+    operatingCosts: Number(row.operating_costs),
+    salesCount: Number(row.sales_count),
+    purchasesCount: Number(row.purchases_count),
+    averageMarketChange: Number(row.average_market_change),
+    headlines: JSON.parse(String(row.headlines)) as string[],
+  };
+}
+
+export function mapAuction(row: Row): Auction {
+  return {
+    id: String(row.id),
+    artworkId: String(row.artwork_id),
+    estimateLow: Number(row.estimate_low),
+    estimateHigh: Number(row.estimate_high),
+    startingBid: Number(row.starting_bid),
+    currentBid: Number(row.current_bid),
+    minimumIncrement: Number(row.minimum_increment),
+    bidder: String(row.bidder),
+    endsWeek: Number(row.ends_week),
+    status: row.status as Auction['status'],
+  };
+}

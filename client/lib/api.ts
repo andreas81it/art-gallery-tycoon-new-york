@@ -1,0 +1,74 @@
+import type {
+  Artwork,
+  Artist,
+  Auction,
+  DashboardData,
+  NewGameInput,
+  NewsEvent,
+  Paginated,
+  Property,
+  SaveSummary,
+  SimulationResult,
+  Transaction,
+  ValuationPoint,
+} from '../../shared/types';
+
+export interface ArtworkDetail {
+  artwork: Artwork;
+  artist: Artist;
+  valuations: ValuationPoint[];
+}
+
+async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  const response = await fetch(path, {
+    method: options.method ?? 'GET',
+    headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  if (response.status === 204) return undefined as T;
+  const data = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(data.error ?? `Richiesta non riuscita (${response.status})`);
+  return data as T;
+}
+
+function query(parameters: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  Object.entries(parameters).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') search.set(key, String(value));
+  });
+  const result = search.toString();
+  return result ? `?${result}` : '';
+}
+
+export const api = {
+  listSaves: () => request<SaveSummary[]>('/api/saves'),
+  createSave: (input: NewGameInput) => request<SaveSummary>('/api/saves', { method: 'POST', body: input }),
+  deleteSave: (saveId: string) => request<void>(`/api/saves/${saveId}`, { method: 'DELETE' }),
+  dashboard: (saveId: string) => request<DashboardData>(`/api/saves/${saveId}`),
+  updateSettings: (saveId: string, quality: 'high' | 'medium' | 'low') => request<DashboardData>(`/api/saves/${saveId}/settings`, { method: 'PATCH', body: { quality } }),
+  properties: (saveId: string) => request<Property[]>(`/api/saves/${saveId}/properties`),
+  acquireProperty: (saveId: string, propertyId: string, mode: 'purchase' | 'rent') => request<DashboardData>(`/api/saves/${saveId}/properties/${propertyId}/acquire`, { method: 'POST', body: { mode } }),
+  artworks: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artwork>>(`/api/saves/${saveId}/artworks${query(parameters)}`),
+  artwork: (saveId: string, artworkId: string) => request<ArtworkDetail>(`/api/saves/${saveId}/artworks/${artworkId}`),
+  buyArtwork: (saveId: string, artworkId: string) => request<{ dashboard: DashboardData; artwork: Artwork }>(`/api/saves/${saveId}/artworks/${artworkId}/buy`, { method: 'POST' }),
+  listArtwork: (saveId: string, artworkId: string, askingPrice: number) => request<Artwork>(`/api/saves/${saveId}/artworks/${artworkId}/list`, { method: 'POST', body: { askingPrice } }),
+  unlistArtwork: (saveId: string, artworkId: string) => request<Artwork>(`/api/saves/${saveId}/artworks/${artworkId}/unlist`, { method: 'POST' }),
+  artists: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artist>>(`/api/saves/${saveId}/artists${query(parameters)}`),
+  auctions: (saveId: string, status = 'active') => request<Auction[]>(`/api/saves/${saveId}/auctions${query({ status })}`),
+  bid: (saveId: string, auctionId: string, amount: number) => request<{ auction: Auction; outbid: boolean }>(`/api/saves/${saveId}/auctions/${auctionId}/bid`, { method: 'POST', body: { amount } }),
+  simulate: (saveId: string, weeks: number) => request<SimulationResult>(`/api/saves/${saveId}/simulate`, { method: 'POST', body: { weeks } }),
+  transactions: (saveId: string, page: number) => request<Paginated<Transaction>>(`/api/saves/${saveId}/transactions${query({ page, pageSize: 24 })}`),
+  news: (saveId: string, page: number) => request<Paginated<NewsEvent>>(`/api/saves/${saveId}/news${query({ page, pageSize: 24 })}`),
+  artworkImage: (saveId: string, artworkId: string) => `/api/saves/${saveId}/artworks/${artworkId}/image.svg`,
+  downloadBackup: async (saveId: string) => {
+    const response = await fetch(`/api/saves/${saveId}/backup`);
+    if (!response.ok) throw new Error('Backup non riuscito');
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `art-gallery-backup-${saveId}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  },
+};

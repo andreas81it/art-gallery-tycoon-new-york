@@ -1,0 +1,29 @@
+import { ArrowUpRight } from 'lucide-react';
+import type { Artwork } from '../../shared/types';
+import { cx, formatMoney } from '../lib/format';
+
+export function availabilityLabel(artwork: Artwork): string {
+  if (artwork.owner === 'player' && artwork.availability === 'market') return 'Tua inserzione';
+  if (artwork.owner === 'player') return 'Nel tuo inventario';
+  return {
+    market: 'Market desk',
+    auction: 'In asta',
+    collection: 'Collezione privata',
+    gallery: 'Galleria',
+    museum: 'Prestito istituzionale',
+  }[artwork.availability];
+}
+
+export function ArtworkCard({ artwork, saveId, onOpen }: { artwork: Artwork; saveId: string; onOpen: (id: string) => void }) {
+  const price = artwork.availability === 'market' && artwork.askingPrice !== null ? artwork.askingPrice : artwork.currentValue;
+  return (
+    <article className="artwork-card">
+      <button className="artwork-image-button" onClick={() => onOpen(artwork.id)} aria-label={`Apri ${artwork.title}`}>
+        <img src={`/api/saves/${saveId}/artworks/${artwork.id}/image.svg`} alt={`${artwork.title} di ${artwork.artistName}`} loading="lazy" />
+        <span className={cx('artwork-status', artwork.owner === 'player' && 'owned')}>{availabilityLabel(artwork)}</span>
+        <span className="artwork-open-icon"><ArrowUpRight size={17} /></span>
+      </button>
+      <div className="artwork-card-body"><span className="eyebrow">{artwork.category} · {artwork.year}</span><button className="artwork-title" onClick={() => onOpen(artwork.id)}>{artwork.title}</button><p>{artwork.artistName}</p><div className="artwork-themes">{artwork.themes.slice(0, 2).map((theme) => <span key={theme}>{theme}</span>)}</div><footer><div><span>{artwork.askingPrice !== null && artwork.availability === 'market' ? 'Prezzo richiesto' : 'Valore stimato'}</span><strong>{formatMoney(price)}</strong></div>{artwork.askingPrice !== null && artwork.availability === 'market' && <small>Stima {formatMoney(artwork.currentValue, true)}</small>}</footer></div>
+    </article>
+  );
+}

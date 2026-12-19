@@ -1,0 +1,489 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { DatabaseSync } from 'node:sqlite';
+import type { NewGameInput, Paginated } from '../shared/types.js';
+import { createRandom, roundMoney } from '../shared/rng.js';
+import { createDatabase, localId, type Row } from './db.js';
+import { createGame } from './seed.js';
+import {
+  getArtwork,
+  getDashboard,
+  mapArtwork,
+  mapArtist,
+  mapAuction,
+  mapNews,
+  mapProperty,
+  mapSave,
+  mapTransaction,
+} from './mappers.js';
+import { advanceSimulation, insertNews, insertTransaction } from './simulation.js';
+import { artworkImageSvg } from './artwork-image.js';
+
+class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+type SqlValue = string | number | null;
+
+function requireSave(database: DatabaseSync, saveId: string): Row {
+  const save = database.prepare('SELECT * FROM saves WHERE id = ?').get(saveId) as Row | undefined;
+  if (!save) throw new ApiError(404, 'Salvataggio non trovato');
+  return save;
+}
+
+function transaction<T>(database: DatabaseSync, action: () => T): T {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = action();
+    database.exec('COMMIT');
+    return result;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function pageParameters(query: Record<string, unknown>): { page: number; pageSize: number; offset: number } {
+  const page = Math.max(1, Number(query.page) || 1);
+  const pageSize = Math.min(48, Math.max(1, Number(query.pageSize) || 24));
+  return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+function paginated<T>(items: T[], total: number, page: number, pageSize: number): Paginated<T> {
+  return { items, page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+}
+
+function validateNewGame(body: Partial<NewGameInput>): NewGameInput {
+  const galleryName = String(body.galleryName ?? '').trim();
+  const ownerName = String(body.ownerName ?? '').trim();
+  const monogram = String(body.monogram ?? '').trim().toUpperCase();
+  const accent = String(body.accent ?? '#b79a67');
+  const philosophy = String(body.philosophy ?? '').trim();
+  const specialization = String(body.specialization ?? '').trim();
+  const startingCapital = Number(body.startingCapital);
+  const startingReputation = Number(body.startingReputation);
+  const startDate = String(body.startDate ?? '');
+  const seed = String(body.seed ?? '').trim() || randomUUID();
+
+  if (galleryName.length < 2 || galleryName.length > 60) throw new ApiError(400, 'Il nome della galleria deve contenere da 2 a 60 caratteri');
+  if (ownerName.length < 2 || ownerName.length > 60) throw new ApiError(400, 'Inserisci il nome del proprietario');
+  if (monogram.length < 1 || monogram.length > 4) throw new ApiError(400, 'Il monogramma deve contenere da 1 a 4 caratteri');
+  if (!/^#[0-9a-fA-F]{6}$/.test(accent)) throw new ApiError(400, 'Colore di identità non valido');
+  if (!philosophy || !specialization) throw new ApiError(400, 'Seleziona filosofia e specializzazione');
+  if (!Number.isFinite(startingCapital) || startingCapital < 10000 || startingCapital > 100000000) {
+    throw new ApiError(400, 'Il capitale iniziale deve essere tra 10.000 e 100.000.000 USD');
+  }
+  if (!Number.isFinite(startingReputation) || startingReputation < 0 || startingReputation > 100) {
+    throw new ApiError(400, 'La reputazione iniziale deve essere tra 0 e 100');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(Date.parse(`${startDate}T12:00:00Z`))) {
+    throw new ApiError(400, 'Data di inizio non valida');
+  }
+  return {
+    galleryName,
+    ownerName,
+    monogram,
+    accent,
+    philosophy,
+    specialization,
+    startingCapital,
+    startingReputation,
+    startDate,
+    seed: seed.slice(0, 120),
+  };
+}
+
+function minimumBid(auction: Row): number {
+  return Number(auction.current_bid) === 0
+    ? Number(auction.starting_bid)
+    : Number(auction.current_bid) + Number(auction.minimum_increment);
+}
+
+export function createApp(database: DatabaseSync) {
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/health', (_request, response) => {
+    response.json({ status: 'ok', database: 'sqlite' });
+  });
+
+  app.get('/api/saves', (_request, response) => {
+    const rows = database.prepare('SELECT * FROM saves ORDER BY updated_at DESC').all() as Row[];
+    response.json(rows.map(mapSave));
+  });
+
+  app.post('/api/saves', (request, response) => {
+    const input = validateNewGame(request.body as Partial<NewGameInput>);
+    const save = createGame(database, input);
+    response.status(201).json(save);
+  });
+
+  app.get('/api/saves/:saveId', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getDashboard(database, request.params.saveId));
+  });
+
+  app.delete('/api/saves/:saveId', (request, response) => {
+    requireSave(database, request.params.saveId);
+    database.prepare('DELETE FROM saves WHERE id = ?').run(request.params.saveId);
+    response.status(204).end();
+  });
+
+  app.patch('/api/saves/:saveId/settings', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    const quality = String(request.body?.quality ?? '');
+    if (!['high', 'medium', 'low'].includes(quality)) throw new ApiError(400, 'Qualità grafica non valida');
+    const settings = { ...JSON.parse(String(save.settings)), quality };
+    database.prepare('UPDATE saves SET settings = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(settings), new Date().toISOString(), request.params.saveId,
+    );
+    response.json(getDashboard(database, request.params.saveId));
+  });
+
+  app.get('/api/saves/:saveId/properties', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const conditions = ['save_id = ?'];
+    const parameters: SqlValue[] = [request.params.saveId];
+    if (request.query.neighborhood) {
+      conditions.push('neighborhood = ?');
+      parameters.push(String(request.query.neighborhood));
+    }
+    if (request.query.borough) {
+      conditions.push('borough = ?');
+      parameters.push(String(request.query.borough));
+    }
+    if (request.query.status) {
+      conditions.push('status = ?');
+      parameters.push(String(request.query.status));
+    }
+    const rows = database.prepare(`
+      SELECT * FROM properties WHERE ${conditions.join(' AND ')} ORDER BY borough, neighborhood, price
+    `).all(...parameters) as Row[];
+    response.json(rows.map(mapProperty));
+  });
+
+  app.post('/api/saves/:saveId/properties/:propertyId/acquire', (request, response) => {
+    const saveId = request.params.saveId;
+    const propertyId = request.params.propertyId;
+    const mode = String(request.body?.mode ?? '');
+    if (!['purchase', 'rent'].includes(mode)) throw new ApiError(400, 'Seleziona acquisto o affitto');
+
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const property = database.prepare('SELECT * FROM properties WHERE id = ? AND save_id = ?').get(propertyId, saveId) as Row | undefined;
+      if (!property) throw new ApiError(404, 'Immobile non trovato');
+      if (property.status !== 'available') throw new ApiError(409, 'Questo immobile non è più disponibile');
+      const paidAmount = mode === 'purchase'
+        ? Number(property.price)
+        : Number(property.deposit) + Number(property.monthly_rent);
+      if (Number(save.cash) < paidAmount) throw new ApiError(400, `Liquidità insufficiente: servono ${paidAmount.toLocaleString('en-US')} USD`);
+
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(paidAmount, new Date().toISOString(), saveId);
+      database.prepare('UPDATE properties SET status = ? WHERE id = ?').run(mode === 'purchase' ? 'owned' : 'rented', propertyId);
+      database.prepare(`
+        INSERT INTO player_properties (id, save_id, property_id, tenure, acquired_week, paid_amount, monthly_obligation)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        randomUUID(), saveId, propertyId, mode, Number(save.week), paidAmount,
+        mode === 'rent' ? Number(property.monthly_rent) : 0,
+      );
+      insertTransaction(
+        database, saveId, Number(save.week), String(save.game_date),
+        mode === 'purchase' ? 'property_purchase' : 'property_rent', -paidAmount,
+        String(property.address), `${mode === 'purchase' ? 'Acquisto' : 'Affitto con deposito e primo canone'}: ${property.name}`,
+      );
+      insertNews(
+        database, saveId, Number(save.week), String(save.game_date), 'Immobili',
+        `${property.name} è la tua nuova sede`,
+        `${mode === 'purchase' ? 'Acquisto' : 'Contratto di affitto'} registrato in ${property.neighborhood}. I costi ricorrenti saranno addebitati ogni quattro settimane.`,
+        'positive',
+      );
+    });
+    response.json(getDashboard(database, saveId));
+  });
+
+  app.get('/api/saves/:saveId/artworks', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const { page, pageSize, offset } = pageParameters(request.query);
+    const conditions = ['a.save_id = ?'];
+    const parameters: SqlValue[] = [request.params.saveId];
+    if (request.query.search) {
+      conditions.push('(a.title LIKE ? OR ar.name LIKE ?)');
+      const search = `%${String(request.query.search).slice(0, 100)}%`;
+      parameters.push(search, search);
+    }
+    if (request.query.category) {
+      conditions.push('a.category = ?');
+      parameters.push(String(request.query.category));
+    }
+    if (request.query.artistId) {
+      conditions.push('a.artist_id = ?');
+      parameters.push(String(request.query.artistId));
+    }
+    if (request.query.owner === 'player') {
+      conditions.push("a.owner = 'player'");
+    } else if (request.query.owner === 'market') {
+      conditions.push("a.availability = 'market' AND a.owner <> 'player' AND a.asking_price IS NOT NULL");
+    } else if (request.query.availability) {
+      conditions.push('a.availability = ?');
+      parameters.push(String(request.query.availability));
+    }
+    const where = conditions.join(' AND ');
+    const from = 'FROM artworks a JOIN artists ar ON ar.id = a.artist_id';
+    const total = Number((database.prepare(`SELECT COUNT(*) AS count ${from} WHERE ${where}`).get(...parameters) as Row).count);
+    const sort = {
+      title: 'a.title ASC',
+      value_asc: 'a.current_value ASC',
+      value_desc: 'a.current_value DESC',
+      newest: 'a.year DESC, a.title ASC',
+    }[String(request.query.sort ?? 'title') as 'title'] ?? 'a.title ASC';
+    const rows = database.prepare(`
+      SELECT a.*, ar.name AS artist_name ${from} WHERE ${where}
+      ORDER BY ${sort} LIMIT ? OFFSET ?
+    `).all(...parameters, pageSize, offset) as Row[];
+    response.json(paginated(rows.map(mapArtwork), total, page, pageSize));
+  });
+
+  app.get('/api/saves/:saveId/artworks/:artworkId/image.svg', (request, response) => {
+    const artwork = getArtwork(database, request.params.saveId, request.params.artworkId);
+    if (!artwork) throw new ApiError(404, 'Opera non trovata');
+    response.set('Content-Type', 'image/svg+xml; charset=utf-8');
+    response.set('Cache-Control', 'public, max-age=86400');
+    response.send(artworkImageSvg(artwork));
+  });
+
+  app.get('/api/saves/:saveId/artworks/:artworkId', (request, response) => {
+    const artwork = getArtwork(database, request.params.saveId, request.params.artworkId);
+    if (!artwork) throw new ApiError(404, 'Opera non trovata');
+    const artist = database.prepare('SELECT * FROM artists WHERE id = ? AND save_id = ?').get(artwork.artistId, request.params.saveId) as Row;
+    const valuations = database.prepare(`
+      SELECT week, game_date, value, reason FROM artwork_valuations
+      WHERE artwork_id = ? AND save_id = ? ORDER BY week
+    `).all(artwork.id, request.params.saveId) as Row[];
+    response.json({
+      artwork,
+      artist: mapArtist(artist),
+      valuations: valuations.map((row) => ({
+        week: Number(row.week), gameDate: String(row.game_date), value: Number(row.value), reason: String(row.reason),
+      })),
+    });
+  });
+
+  app.post('/api/saves/:saveId/artworks/:artworkId/buy', (request, response) => {
+    const saveId = request.params.saveId;
+    const artworkId = request.params.artworkId;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
+      if (!artwork) throw new ApiError(404, 'Opera non trovata');
+      if (artwork.availability !== 'market' || artwork.owner === 'player' || artwork.asking_price === null) {
+        throw new ApiError(409, 'Questa opera non è acquistabile dal market desk');
+      }
+      const price = Number(artwork.asking_price);
+      if (Number(save.cash) < price) throw new ApiError(400, 'Liquidità insufficiente per completare l’acquisto');
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(price, new Date().toISOString(), saveId);
+      database.prepare(`
+        UPDATE artworks SET owner = 'player', availability = 'gallery', location = ?,
+          purchase_price = ?, asking_price = NULL WHERE id = ? AND save_id = ?
+      `).run(String(save.gallery_name), price, artworkId, saveId);
+      database.prepare('UPDATE competitors SET cash = cash + ? WHERE save_id = ? AND name = ?').run(price, saveId, String(artwork.owner));
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'artwork_purchase', -price, String(artwork.owner), `Acquisto: ${artwork.title}`, artworkId);
+      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Acquisizioni', `${artwork.title} entra in galleria`, `Acquisto di ${price.toLocaleString('en-US')} USD da ${artwork.owner}.`, 'positive');
+    });
+    response.json({ dashboard: getDashboard(database, saveId), artwork: getArtwork(database, saveId, artworkId) });
+  });
+
+  app.post('/api/saves/:saveId/artworks/:artworkId/list', (request, response) => {
+    const saveId = request.params.saveId;
+    const artworkId = request.params.artworkId;
+    const askingPrice = Number(request.body?.askingPrice);
+    if (!Number.isFinite(askingPrice) || askingPrice <= 0 || askingPrice > 1000000000) {
+      throw new ApiError(400, 'Inserisci un prezzo richiesto valido');
+    }
+    transaction(database, () => {
+      requireSave(database, saveId);
+      const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
+      if (!artwork) throw new ApiError(404, 'Opera non trovata');
+      if (artwork.owner !== 'player' || !['gallery', 'collection'].includes(String(artwork.availability))) {
+        throw new ApiError(409, 'Solo le opere nel tuo inventario possono essere messe in vendita');
+      }
+      database.prepare("UPDATE artworks SET availability = 'market', asking_price = ?, location = 'Market desk' WHERE id = ? AND save_id = ?")
+        .run(roundMoney(askingPrice), artworkId, saveId);
+    });
+    response.json(getArtwork(database, saveId, artworkId));
+  });
+
+  app.post('/api/saves/:saveId/artworks/:artworkId/unlist', (request, response) => {
+    const saveId = request.params.saveId;
+    const artworkId = request.params.artworkId;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const result = database.prepare(`
+        UPDATE artworks SET availability = 'gallery', asking_price = NULL, location = ?
+        WHERE id = ? AND save_id = ? AND owner = 'player' AND availability = 'market'
+      `).run(String(save.gallery_name), artworkId, saveId);
+      if (result.changes === 0) throw new ApiError(409, 'L’opera non è una tua inserzione attiva');
+    });
+    response.json(getArtwork(database, saveId, artworkId));
+  });
+
+  app.get('/api/saves/:saveId/artists', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const { page, pageSize, offset } = pageParameters(request.query);
+    const conditions = ['ar.save_id = ?'];
+    const parameters: SqlValue[] = [request.params.saveId];
+    if (request.query.search) {
+      conditions.push('ar.name LIKE ?');
+      parameters.push(`%${String(request.query.search).slice(0, 100)}%`);
+    }
+    if (request.query.category) {
+      conditions.push('ar.category = ?');
+      parameters.push(String(request.query.category));
+    }
+    const where = conditions.join(' AND ');
+    const total = Number((database.prepare(`SELECT COUNT(*) AS count FROM artists ar WHERE ${where}`).get(...parameters) as Row).count);
+    const rows = database.prepare(`
+      SELECT ar.*, COUNT(a.id) AS artwork_count FROM artists ar
+      LEFT JOIN artworks a ON a.artist_id = ar.id
+      WHERE ${where} GROUP BY ar.id ORDER BY ar.reputation DESC, ar.name LIMIT ? OFFSET ?
+    `).all(...parameters, pageSize, offset) as Row[];
+    response.json(paginated(rows.map(mapArtist), total, page, pageSize));
+  });
+
+  app.get('/api/saves/:saveId/auctions', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const status = String(request.query.status ?? 'active');
+    const rows = database.prepare(`
+      SELECT * FROM auctions WHERE save_id = ? AND status = ? ORDER BY ends_week, rowid LIMIT 100
+    `).all(request.params.saveId, status) as Row[];
+    response.json(rows.map((row) => ({
+      ...mapAuction(row),
+      artwork: getArtwork(database, request.params.saveId, String(row.artwork_id)),
+    })));
+  });
+
+  app.post('/api/saves/:saveId/auctions/:auctionId/bid', (request, response) => {
+    const saveId = request.params.saveId;
+    const auctionId = request.params.auctionId;
+    const amount = Number(request.body?.amount);
+    let outbid = false;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const auction = database.prepare('SELECT * FROM auctions WHERE id = ? AND save_id = ?').get(auctionId, saveId) as Row | undefined;
+      if (!auction) throw new ApiError(404, 'Asta non trovata');
+      if (auction.status !== 'active' || Number(auction.ends_week) <= Number(save.week)) {
+        throw new ApiError(409, 'Questa asta non accetta più offerte');
+      }
+      const minimum = minimumBid(auction);
+      if (!Number.isFinite(amount) || amount < minimum) throw new ApiError(400, `L’offerta minima è ${minimum.toLocaleString('en-US')} USD`);
+      const reserved = database.prepare("SELECT COALESCE(SUM(current_bid), 0) AS total FROM auctions WHERE save_id = ? AND bidder = 'player' AND status = 'active' AND id <> ?")
+        .get(saveId, auctionId) as Row;
+      if (amount + Number(reserved.total) > Number(save.cash)) {
+        throw new ApiError(400, 'Liquidità insufficiente considerando le altre aste in cui sei in testa');
+      }
+      database.prepare("UPDATE auctions SET current_bid = ?, bidder = 'player' WHERE id = ?").run(amount, auctionId);
+
+      const random = createRandom(`${save.seed}:${save.week}:live-bid:${localId(saveId, auctionId)}:${amount}`);
+      if (random() < 0.24) {
+        const competitors = database.prepare('SELECT * FROM competitors WHERE save_id = ? AND cash >= ? ORDER BY reputation DESC, rowid').all(saveId, amount + Number(auction.minimum_increment)) as Row[];
+        if (competitors.length > 0) {
+          const competitor = competitors[Math.floor(random() * competitors.length)];
+          const counterbid = amount + Number(auction.minimum_increment);
+          database.prepare('UPDATE auctions SET current_bid = ?, bidder = ? WHERE id = ?').run(counterbid, competitor.name, auctionId);
+          outbid = true;
+        }
+      }
+    });
+    const auction = database.prepare('SELECT * FROM auctions WHERE id = ?').get(auctionId) as Row;
+    response.json({
+      auction: { ...mapAuction(auction), artwork: getArtwork(database, saveId, String(auction.artwork_id)) },
+      outbid,
+    });
+  });
+
+  app.post('/api/saves/:saveId/simulate', (request, response) => {
+    const saveId = request.params.saveId;
+    requireSave(database, saveId);
+    const weeks = Number(request.body?.weeks);
+    if (![1, 4, 12].includes(weeks)) throw new ApiError(400, 'Puoi avanzare di 1, 4 o 12 settimane');
+    const reports = advanceSimulation(database, saveId, weeks);
+    response.json({ reports, dashboard: getDashboard(database, saveId) });
+  });
+
+  app.get('/api/saves/:saveId/transactions', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const { page, pageSize, offset } = pageParameters(request.query);
+    const total = Number((database.prepare('SELECT COUNT(*) AS count FROM transactions WHERE save_id = ?').get(request.params.saveId) as Row).count);
+    const rows = database.prepare(`
+      SELECT t.*, a.title AS artwork_title FROM transactions t
+      LEFT JOIN artworks a ON a.id = t.artwork_id
+      WHERE t.save_id = ? ORDER BY t.week DESC, t.rowid DESC LIMIT ? OFFSET ?
+    `).all(request.params.saveId, pageSize, offset) as Row[];
+    response.json(paginated(rows.map(mapTransaction), total, page, pageSize));
+  });
+
+  app.get('/api/saves/:saveId/news', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const { page, pageSize, offset } = pageParameters(request.query);
+    const total = Number((database.prepare('SELECT COUNT(*) AS count FROM news WHERE save_id = ?').get(request.params.saveId) as Row).count);
+    const rows = database.prepare('SELECT * FROM news WHERE save_id = ? ORDER BY week DESC, rowid DESC LIMIT ? OFFSET ?')
+      .all(request.params.saveId, pageSize, offset) as Row[];
+    response.json(paginated(rows.map(mapNews), total, page, pageSize));
+  });
+
+  app.get('/api/saves/:saveId/backup', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    const tables = [
+      'properties', 'player_properties', 'artists', 'artworks', 'artwork_valuations',
+      'transactions', 'auctions', 'collectors', 'competitors', 'news', 'weekly_reports', 'market_indices',
+    ];
+    const data: Record<string, unknown> = { save };
+    for (const table of tables) {
+      data[table] = database.prepare(`SELECT * FROM ${table} WHERE save_id = ?`).all(request.params.saveId);
+    }
+    response.set('Content-Disposition', `attachment; filename="art-gallery-backup-${request.params.saveId}.json"`);
+    response.json({ version: 1, exportedAt: new Date().toISOString(), data });
+  });
+
+  app.use('/api', (_request, response) => {
+    response.status(404).json({ error: 'Endpoint non trovato' });
+  });
+
+  const clientPath = resolve('dist/client');
+  if (existsSync(clientPath)) {
+    app.use(express.static(clientPath));
+    app.use((request, response, next) => {
+      if (request.method === 'GET' && !request.path.startsWith('/api')) {
+        response.sendFile(resolve(clientPath, 'index.html'));
+      } else {
+        next();
+      }
+    });
+  }
+
+  app.use((error: Error, _request: Request, response: Response, _next: NextFunction) => {
+    if (error instanceof ApiError) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
+    console.error(error);
+    response.status(500).json({ error: 'Errore interno del server' });
+  });
+
+  return app;
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+if (isMain) {
+  const database = createDatabase(process.env.DATABASE_PATH ?? resolve('data/game.db'));
+  const app = createApp(database);
+  const port = Number(process.env.AGT_PORT ?? 3001);
+  app.listen(port, '127.0.0.1', () => {
+    console.log(`Art Gallery Tycoon disponibile su http://127.0.0.1:${port}`);
+  });
+}

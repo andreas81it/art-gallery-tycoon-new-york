@@ -1,0 +1,205 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Artwork, Auction, DashboardData, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, Transaction } from '../shared/types';
+import { createDatabase, type Row } from '../server/db';
+import { createApp } from '../server/index';
+import { advanceSimulation } from '../server/simulation';
+import { gameInput } from './helpers';
+
+let database: DatabaseSync;
+let server: Server;
+let baseUrl: string;
+
+beforeAll(async () => {
+  database = createDatabase(':memory:');
+  const app = createApp(database);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => resolve());
+  });
+  const address = server.address() as AddressInfo;
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  database.close();
+});
+
+async function request<T>(path: string, method = 'GET', body?: unknown): Promise<{ status: number; data: T }> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = response.status === 204 ? null : await response.json();
+  return { status: response.status, data: data as T };
+}
+
+async function newSave(seed: string, capital = 10000000): Promise<SaveSummary> {
+  const input: NewGameInput = gameInput(seed, capital);
+  const response = await request<SaveSummary>('/api/saves', 'POST', input);
+  expect(response.status).toBe(201);
+  return response.data;
+}
+
+describe('game API', () => {
+  it('validates input and paginates the massive catalog', async () => {
+    const invalid = await request('/api/saves', 'POST', { ...gameInput('invalid'), startingCapital: 1 });
+    expect(invalid.status).toBe(400);
+    const save = await newSave('pagination');
+    const first = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=1&pageSize=24`);
+    const second = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=2&pageSize=24`);
+    expect(first.status).toBe(200);
+    expect(first.data.total).toBe(5000);
+    expect(first.data.totalPages).toBe(209);
+    expect(first.data.items).toHaveLength(24);
+    expect(first.data.items[0].id).not.toBe(second.data.items[0].id);
+    const artists = await request<Paginated<unknown>>(`/api/saves/${save.id}/artists?pageSize=24`);
+    expect(artists.data.total).toBe(500);
+    const properties = await request<Property[]>(`/api/saves/${save.id}/properties`);
+    expect(properties.data).toHaveLength(30);
+    const auctions = await request<Auction[]>(`/api/saves/${save.id}/auctions`);
+    expect(auctions.data).toHaveLength(24);
+
+    const firstImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${first.data.items[0].id}/image.svg`);
+    const secondImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${first.data.items[1].id}/image.svg`);
+    expect(firstImage.headers.get('content-type')).toContain('image/svg+xml');
+    expect(await firstImage.text()).not.toBe(await secondImage.text());
+  });
+
+  it('buys a property atomically and rejects a double acquisition', async () => {
+    const save = await newSave('property-purchase');
+    const properties = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data;
+    const property = properties[0];
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'purchase' });
+    expect(acquired.status).toBe(200);
+    expect(acquired.data.metrics.cash).toBeCloseTo(save.cash - property.price, 2);
+    expect(acquired.data.metrics.realEstateValue).toBeCloseTo(property.price, 2);
+    expect(acquired.data.properties[0].tenure).toBe('purchase');
+    const duplicate = await request(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'purchase' });
+    expect(duplicate.status).toBe(409);
+    const dashboard = (await request<DashboardData>(`/api/saves/${save.id}`)).data;
+    expect(dashboard.metrics.cash).toBeCloseTo(acquired.data.metrics.cash, 2);
+    const ledger = (await request<Paginated<Transaction>>(`/api/saves/${save.id}/transactions`)).data;
+    expect(ledger.total).toBe(1);
+    expect(ledger.items[0].amount).toBeCloseTo(-property.price, 2);
+  });
+
+  it('charges rent, deposit and recurring property obligations', async () => {
+    const save = await newSave('property-rent');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data[1];
+    const initialCost = property.deposit + property.monthlyRent;
+    const rented = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    expect(rented.status).toBe(200);
+    expect(rented.data.metrics.cash).toBeCloseTo(save.cash - initialCost, 2);
+    const monthly = property.monthlyRent + property.monthlyCost;
+    expect(rented.data.metrics.monthlyObligations).toBeCloseTo(monthly, 2);
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 4 });
+    expect(simulation.status).toBe(200);
+    expect(simulation.data.reports).toHaveLength(4);
+    expect(simulation.data.reports[3].operatingCosts).toBeCloseTo(monthly, 2);
+    expect(simulation.data.dashboard.metrics.cash).toBeCloseTo(rented.data.metrics.cash - monthly, 2);
+  });
+
+  it('buys, lists and unlists an artwork with real inventory and cash changes', async () => {
+    const save = await newSave('artwork-trade');
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=1`)).data.items[0];
+    const bought = await request<{ dashboard: DashboardData; artwork: Artwork }>(`/api/saves/${save.id}/artworks/${market.id}/buy`, 'POST');
+    expect(bought.status).toBe(200);
+    expect(bought.data.artwork.owner).toBe('player');
+    expect(bought.data.artwork.availability).toBe('gallery');
+    expect(bought.data.dashboard.metrics.artworkCount).toBe(1);
+    expect(bought.data.dashboard.metrics.cash).toBeCloseTo(save.cash - Number(market.askingPrice), 2);
+    const duplicate = await request(`/api/saves/${save.id}/artworks/${market.id}/buy`, 'POST');
+    expect(duplicate.status).toBe(409);
+    const listed = await request<Artwork>(`/api/saves/${save.id}/artworks/${market.id}/list`, 'POST', { askingPrice: market.currentValue });
+    expect(listed.status).toBe(200);
+    expect(listed.data.availability).toBe('market');
+    expect(listed.data.owner).toBe('player');
+    const unlisted = await request<Artwork>(`/api/saves/${save.id}/artworks/${market.id}/unlist`, 'POST');
+    expect(unlisted.status).toBe(200);
+    expect(unlisted.data.availability).toBe('gallery');
+    expect(unlisted.data.askingPrice).toBeNull();
+  });
+
+  it('rejects an acquisition without spendable cash', async () => {
+    const save = await newSave('insufficient-funds', 10000);
+    const artwork = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_desc&pageSize=1`)).data.items[0];
+    expect(Number(artwork.askingPrice)).toBeGreaterThan(save.cash);
+    const response = await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    expect(response.status).toBe(400);
+    const dashboard = (await request<DashboardData>(`/api/saves/${save.id}`)).data;
+    expect(dashboard.metrics.cash).toBe(save.cash);
+    expect(dashboard.metrics.artworkCount).toBe(0);
+  });
+
+  it('validates bids and settles a won auction against cash and inventory', async () => {
+    const save = await newSave('auction-win');
+    const auction = (await request<Auction[]>(`/api/saves/${save.id}/auctions`)).data[0];
+    const minimum = auction.currentBid === 0 ? auction.startingBid : auction.currentBid + auction.minimumIncrement;
+    const invalid = await request(`/api/saves/${save.id}/auctions/${auction.id}/bid`, 'POST', { amount: minimum - 1 });
+    expect(invalid.status).toBe(400);
+    const bid = await request<{ auction: Auction }>(`/api/saves/${save.id}/auctions/${auction.id}/bid`, 'POST', { amount: minimum });
+    expect(bid.status).toBe(200);
+    expect((await request<DashboardData>(`/api/saves/${save.id}`)).data.metrics.cash).toBe(save.cash);
+
+    database.prepare("UPDATE auctions SET bidder = 'player', current_bid = ?, ends_week = 1 WHERE id = ?").run(minimum, auction.id);
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 1 });
+    expect(simulation.status).toBe(200);
+    expect(simulation.data.dashboard.metrics.cash).toBeCloseTo(save.cash - minimum, 2);
+    expect(simulation.data.dashboard.metrics.artworkCount).toBe(1);
+    const settled = database.prepare('SELECT status FROM auctions WHERE id = ?').get(auction.id) as Row;
+    expect(settled.status).toBe('won');
+    expect(simulation.data.reports[0].purchaseCosts).toBeCloseTo(minimum, 2);
+  });
+
+  it('returns an unpaid lot to the market without changing inventory or cash', async () => {
+    const save = await newSave('auction-unpaid', 10000);
+    const auction = (await request<Auction[]>(`/api/saves/${save.id}/auctions`)).data[0];
+    database.prepare("UPDATE auctions SET bidder = 'player', current_bid = 9999999, ends_week = 1 WHERE id = ?").run(auction.id);
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 1 });
+    expect(simulation.status).toBe(200);
+    expect(simulation.data.dashboard.metrics.cash).toBe(save.cash);
+    expect(simulation.data.dashboard.metrics.artworkCount).toBe(0);
+    const settled = database.prepare('SELECT status FROM auctions WHERE id = ?').get(auction.id) as Row;
+    const artwork = database.prepare('SELECT owner, availability FROM artworks WHERE id = ?').get(auction.artworkId) as Row;
+    expect(settled.status).toBe('lost');
+    expect(artwork.owner).toBe('Art dealer');
+    expect(artwork.availability).toBe('market');
+  });
+
+  it('produces autonomous collector sales from actual listings', async () => {
+    const save = await newSave('autonomous-sale-v1');
+    const artwork = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=1`)).data.items[0];
+    await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    await request(`/api/saves/${save.id}/artworks/${artwork.id}/list`, 'POST', { askingPrice: Math.max(1, Math.round(artwork.currentValue * 0.5)) });
+    database.prepare('UPDATE saves SET reputation_commercial = 100, reputation_collectors = 100 WHERE id = ?').run(save.id);
+    const cashBefore = (await request<DashboardData>(`/api/saves/${save.id}`)).data.metrics.cash;
+    advanceSimulation(database, save.id, 12);
+    const sold = database.prepare('SELECT owner, availability FROM artworks WHERE id = ?').get(artwork.id) as Row;
+    expect(sold.owner).not.toBe('player');
+    expect(sold.availability).toBe('collection');
+    const dashboard = (await request<DashboardData>(`/api/saves/${save.id}`)).data;
+    expect(dashboard.metrics.cash).toBeGreaterThan(cashBefore);
+    expect(dashboard.metrics.artworkCount).toBe(0);
+    const sale = database.prepare("SELECT * FROM transactions WHERE save_id = ? AND type = 'sale' AND artwork_id = ?").get(save.id, artwork.id) as Row;
+    expect(sale).toBeDefined();
+    expect(Number(sale.amount)).toBeGreaterThan(0);
+  });
+
+  it('persists settings, exports a complete backup and deletes a save', async () => {
+    const save = await newSave('backup-settings');
+    const settings = await request<DashboardData>(`/api/saves/${save.id}/settings`, 'PATCH', { quality: 'low' });
+    expect(settings.status).toBe(200);
+    expect(settings.data.save.settings.quality).toBe('low');
+    const backup = await request<{ data: { artworks: unknown[]; save: Row } }>(`/api/saves/${save.id}/backup`);
+    expect(backup.status).toBe(200);
+    expect(backup.data.data.artworks).toHaveLength(5000);
+    expect(backup.data.data.save.seed).toBe('backup-settings');
+    const removed = await request(`/api/saves/${save.id}`, 'DELETE');
+    expect(removed.status).toBe(204);
+    expect((await request(`/api/saves/${save.id}`)).status).toBe(404);
+  });
+});

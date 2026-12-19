@@ -1,0 +1,311 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { WeeklyReport } from '../shared/types.js';
+import { createRandom, pick, roundMoney } from '../shared/rng.js';
+import { addWeeks, localId, type Row } from './db.js';
+import { CATEGORIES } from './content.js';
+import { clamp, money } from './format.js';
+import { mapReport } from './mappers.js';
+
+export function insertTransaction(
+  database: DatabaseSync,
+  saveId: string,
+  week: number,
+  gameDate: string,
+  type: string,
+  amount: number,
+  counterparty: string,
+  description: string,
+  artworkId: string | null = null,
+): void {
+  database.prepare(`
+    INSERT INTO transactions (id, save_id, week, game_date, type, amount, counterparty, description, artwork_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(randomUUID(), saveId, week, gameDate, type, roundMoney(amount), counterparty, description, artworkId);
+}
+
+export function insertNews(
+  database: DatabaseSync,
+  saveId: string,
+  week: number,
+  gameDate: string,
+  category: string,
+  headline: string,
+  body: string,
+  tone: 'positive' | 'negative' | 'neutral' = 'neutral',
+): void {
+  database.prepare(`
+    INSERT INTO news (id, save_id, week, game_date, category, headline, body, tone)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(randomUUID(), saveId, week, gameDate, category, headline, body, tone);
+}
+
+export function advanceSimulation(database: DatabaseSync, saveId: string, weeks: number): WeeklyReport[] {
+  const save = database.prepare('SELECT * FROM saves WHERE id = ?').get(saveId) as Row | undefined;
+  if (!save) throw new Error('SAVE_NOT_FOUND');
+  const reports: WeeklyReport[] = [];
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    for (let index = 0; index < weeks; index += 1) {
+      reports.push(simulateWeek(database, saveId));
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+  return reports;
+}
+
+function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
+  const save = database.prepare('SELECT * FROM saves WHERE id = ?').get(saveId) as Row;
+  const previousWeek = Number(save.week);
+  const week = previousWeek + 1;
+  const gameDate = addWeeks(String(save.game_date), 1);
+  const seed = String(save.seed);
+  const startingCash = Number(save.cash);
+  let cash = startingCash;
+  let salesRevenue = 0;
+  let purchaseCosts = 0;
+  let operatingCosts = 0;
+  let salesCount = 0;
+  let purchasesCount = 0;
+  const headlines: string[] = [];
+
+  const categoryChanges = new Map<string, number>();
+  const indexUpdate = database.prepare(`
+    INSERT INTO market_indices (save_id, category, week, value, change)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(save_id, category, week) DO UPDATE SET value = excluded.value, change = excluded.change
+  `);
+  for (const category of CATEGORIES) {
+    const previous = database.prepare(`
+      SELECT value FROM market_indices WHERE save_id = ? AND category = ? ORDER BY week DESC LIMIT 1
+    `).get(saveId, category.name) as Row | undefined;
+    const random = createRandom(`${seed}:${week}:index:${category.name}`);
+    const change = roundMoney((random() - 0.48) * 4.2);
+    const value = roundMoney(Number(previous?.value ?? 100) * (1 + change / 100));
+    indexUpdate.run(saveId, category.name, week, value, change);
+    categoryChanges.set(category.name, change);
+  }
+
+  const artists = new Map<string, { reputation: number; popularity: number }>();
+  for (const row of database.prepare('SELECT id, reputation, popularity FROM artists WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[]) {
+    artists.set(String(row.id), { reputation: Number(row.reputation), popularity: Number(row.popularity) });
+  }
+  const artworkRows = database.prepare(`
+    SELECT id, artist_id, category, current_value, condition FROM artworks WHERE save_id = ? ORDER BY rowid
+  `).all(saveId) as Row[];
+  const valuationInsert = database.prepare(`
+    INSERT INTO artwork_valuations (save_id, artwork_id, week, game_date, value, reason)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const artworkUpdate = database.prepare('UPDATE artworks SET current_value = ? WHERE id = ? AND save_id = ?');
+  let changeSum = 0;
+
+  for (const artwork of artworkRows) {
+    const artist = artists.get(String(artwork.artist_id)) ?? { reputation: 50, popularity: 50 };
+    const random = createRandom(`${seed}:${week}:valuation:${localId(saveId, String(artwork.id))}`);
+    const indexChange = categoryChanges.get(String(artwork.category)) ?? 0;
+    const noise = (random() - 0.495) * 3.4;
+    const reputationEffect = (artist.reputation - 50) * 0.009;
+    const conditionEffect = (Number(artwork.condition) - 85) * 0.006;
+    const change = clamp(noise + reputationEffect + conditionEffect + indexChange * 0.32, -14, 18);
+    const previousValue = Number(artwork.current_value);
+    const value = roundMoney(Math.max(100, previousValue * (1 + change / 100)));
+    const reason = Math.abs(change) >= 5
+      ? `${change > 0 ? 'Domanda in crescita' : 'Vendite comparabili deboli'} e indice ${artwork.category} ${indexChange >= 0 ? '+' : ''}${indexChange}%`
+      : 'Aggiustamento settimanale di domanda, offerta e condizioni';
+    artworkUpdate.run(value, artwork.id, saveId);
+    valuationInsert.run(saveId, artwork.id, week, gameDate, value, reason);
+    changeSum += change;
+  }
+
+  const artistUpdate = database.prepare('UPDATE artists SET reputation = ?, popularity = ?, quotation = quotation * ? WHERE id = ? AND save_id = ?');
+  for (const [artistId, artist] of artists) {
+    const random = createRandom(`${seed}:${week}:artist:${localId(saveId, artistId)}`);
+    const reputation = clamp(artist.reputation + (random() - 0.49) * 1.8, 0, 100);
+    const popularity = clamp(artist.popularity + (random() - 0.48) * 2.4, 0, 100);
+    artistUpdate.run(roundMoney(reputation), roundMoney(popularity), 1 + (reputation - artist.reputation) / 500, artistId, saveId);
+  }
+
+  if (week % 4 === 0) {
+    const obligations = database.prepare(`
+      SELECT COALESCE(SUM(pp.monthly_obligation + p.monthly_cost), 0) AS total
+      FROM player_properties pp JOIN properties p ON p.id = pp.property_id
+      WHERE pp.save_id = ?
+    `).get(saveId) as Row;
+    operatingCosts = Number(obligations.total);
+    if (operatingCosts > 0) {
+      cash -= operatingCosts;
+      insertTransaction(database, saveId, week, gameDate, 'operating', -operatingCosts, 'Gestione immobili', 'Affitti, utenze e manutenzione mensile');
+      headlines.push(`Costi immobili: ${money(operatingCosts)}`);
+    }
+  }
+
+  const collectors = database.prepare('SELECT * FROM collectors WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[];
+  const listings = database.prepare(`
+    SELECT * FROM artworks WHERE save_id = ? AND owner = 'player' AND availability = 'market' AND asking_price IS NOT NULL ORDER BY rowid
+  `).all(saveId) as Row[];
+  const reputationCommercial = Number(save.reputation_commercial);
+
+  for (const artwork of listings) {
+    const random = createRandom(`${seed}:${week}:sale:${localId(saveId, String(artwork.id))}`);
+    const askingPrice = Number(artwork.asking_price);
+    const value = Number(artwork.current_value);
+    const ratio = askingPrice / Math.max(1, value);
+    const baseProbability = ratio <= 1 ? 0.24 : ratio <= 1.2 ? 0.11 : ratio <= 1.5 ? 0.035 : 0.008;
+    const probability = baseProbability + reputationCommercial * 0.0008;
+    if (random() > probability || collectors.length === 0) continue;
+
+    const start = Math.floor(random() * collectors.length);
+    let collector: Row | undefined;
+    for (let offset = 0; offset < collectors.length; offset += 1) {
+      const candidate = collectors[(start + offset) % collectors.length];
+      const affinity = candidate.preferred_category === artwork.category ? 1 : 0;
+      if (Number(candidate.liquidity) >= askingPrice && (affinity || random() > 0.65)) {
+        collector = candidate;
+        break;
+      }
+    }
+    if (!collector) continue;
+
+    const collectorId = String(collector.id);
+    const collectorName = String(collector.name);
+    database.prepare(`
+      UPDATE artworks SET owner = ?, availability = 'collection', location = 'Collezione privata', asking_price = NULL
+      WHERE id = ? AND save_id = ?
+    `).run(`collector:${collectorId}`, artwork.id, saveId);
+    database.prepare('UPDATE collectors SET liquidity = liquidity - ?, relationship = relationship + 2 WHERE id = ?').run(askingPrice, collectorId);
+    cash += askingPrice;
+    salesRevenue += askingPrice;
+    salesCount += 1;
+    insertTransaction(database, saveId, week, gameDate, 'sale', askingPrice, collectorName, `Vendita: ${artwork.title}`, String(artwork.id));
+    if (headlines.length < 5) headlines.push(`${artwork.title} venduta a ${collectorName} per ${money(askingPrice)}`);
+  }
+
+  const competitorRows = database.prepare('SELECT * FROM competitors WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[];
+  const availableMarket = database.prepare(`
+    SELECT id, title, asking_price FROM artworks
+    WHERE save_id = ? AND owner <> 'player' AND availability = 'market' AND asking_price IS NOT NULL
+    ORDER BY rowid LIMIT 80
+  `).all(saveId) as Row[];
+  for (const artwork of availableMarket) {
+    const random = createRandom(`${seed}:${week}:competitor-purchase:${localId(saveId, String(artwork.id))}`);
+    if (random() > 0.08 || competitorRows.length === 0) continue;
+    const competitor = pick(random, competitorRows);
+    const price = Number(artwork.asking_price);
+    const liquidity = database.prepare('SELECT cash FROM competitors WHERE id = ?').get(competitor.id) as Row;
+    if (Number(liquidity.cash) < price) continue;
+    database.prepare(`
+      UPDATE artworks SET owner = ?, availability = 'collection', location = ?, asking_price = NULL
+      WHERE id = ? AND save_id = ?
+    `).run(String(competitor.name), String(competitor.name), artwork.id, saveId);
+    database.prepare('UPDATE competitors SET cash = cash - ? WHERE id = ?').run(price, competitor.id);
+  }
+
+  const auctions = database.prepare(`
+    SELECT * FROM auctions WHERE save_id = ? AND status = 'active' ORDER BY ends_week, rowid
+  `).all(saveId) as Row[];
+  for (const auction of auctions) {
+    const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(auction.artwork_id, saveId) as Row;
+    const random = createRandom(`${seed}:${week}:auction:${localId(saveId, String(auction.id))}`);
+    const ends = Number(auction.ends_week) <= week;
+
+    if (!ends && random() < 0.24 && competitorRows.length > 0) {
+      const competitor = pick(random, competitorRows);
+      const nextBid = Number(auction.current_bid) === 0
+        ? Number(auction.starting_bid)
+        : Number(auction.current_bid) + Number(auction.minimum_increment);
+      const liquidity = database.prepare('SELECT cash FROM competitors WHERE id = ?').get(competitor.id) as Row;
+      if (Number(liquidity.cash) >= nextBid) {
+        const previousBidder = String(auction.bidder);
+        database.prepare('UPDATE auctions SET current_bid = ?, bidder = ? WHERE id = ?').run(nextBid, competitor.name, auction.id);
+        if (previousBidder === 'player') headlines.push(`Offerta superata su ${artwork.title}: ora ${money(nextBid)}`);
+      }
+    }
+
+    const current = database.prepare('SELECT * FROM auctions WHERE id = ?').get(auction.id) as Row;
+    if (!ends) continue;
+    const bidder = String(current.bidder);
+    const finalBid = Number(current.current_bid);
+
+    if (bidder === 'player' && cash >= finalBid) {
+      cash -= finalBid;
+      purchaseCosts += finalBid;
+      purchasesCount += 1;
+      database.prepare(`
+        UPDATE artworks SET owner = 'player', availability = 'gallery', location = ?, purchase_price = ?, asking_price = NULL
+        WHERE id = ? AND save_id = ?
+      `).run(String(save.gallery_name), finalBid, artwork.id, saveId);
+      database.prepare("UPDATE auctions SET status = 'won' WHERE id = ?").run(auction.id);
+      insertTransaction(database, saveId, week, gameDate, 'auction_purchase', -finalBid, 'Casa d’aste', `Aggiudicazione: ${artwork.title}`, String(artwork.id));
+      headlines.push(`Aggiudicata ${artwork.title} per ${money(finalBid)}`);
+      insertNews(database, saveId, week, gameDate, 'Aste', `Tua l’opera ${artwork.title}`, `Aggiudicazione di ${money(finalBid)}. L’opera è ora nel tuo inventario.`, 'positive');
+    } else if (bidder && bidder !== 'player') {
+      const competitor = database.prepare('SELECT * FROM competitors WHERE save_id = ? AND name = ?').get(saveId, bidder) as Row | undefined;
+      if (competitor && Number(competitor.cash) >= finalBid) {
+        database.prepare('UPDATE competitors SET cash = cash - ? WHERE id = ?').run(finalBid, competitor.id);
+        database.prepare(`
+          UPDATE artworks SET owner = ?, availability = 'collection', location = ?, asking_price = NULL
+          WHERE id = ? AND save_id = ?
+        `).run(bidder, bidder, artwork.id, saveId);
+        database.prepare("UPDATE auctions SET status = 'sold' WHERE id = ?").run(auction.id);
+      }
+    } else {
+      database.prepare("UPDATE auctions SET status = ? WHERE id = ?").run(bidder === 'player' ? 'lost' : 'expired', auction.id);
+      database.prepare(`
+        UPDATE artworks SET owner = 'Art dealer', availability = 'market', location = 'Market desk', asking_price = ROUND(current_value * 1.15, 2)
+        WHERE id = ? AND save_id = ?
+      `).run(artwork.id, saveId);
+      if (bidder === 'player') headlines.push(`Aggiudicazione non completata per ${artwork.title}: liquidità insufficiente`);
+    }
+    const unresolved = database.prepare('SELECT status FROM auctions WHERE id = ?').get(auction.id) as Row;
+    if (unresolved.status === 'active') {
+      database.prepare("UPDATE auctions SET status = 'expired' WHERE id = ?").run(auction.id);
+      database.prepare(`
+        UPDATE artworks SET owner = 'Art dealer', availability = 'market', location = 'Market desk', asking_price = ROUND(current_value * 1.15, 2)
+        WHERE id = ? AND save_id = ?
+      `).run(artwork.id, saveId);
+    }
+  }
+
+  if (salesCount > 0) {
+    insertNews(
+      database, saveId, week, gameDate, 'Vendite',
+      `${salesCount} ${salesCount === 1 ? 'vendita conclusa' : 'vendite concluse'} questa settimana`,
+      `Ricavo lordo di ${money(salesRevenue)}. Le relazioni con i collezionisti alimentano la domanda futura.`,
+      'positive',
+    );
+  }
+
+  const averageMarketChange = artworkRows.length > 0 ? changeSum / artworkRows.length : 0;
+  const commercial = clamp(reputationCommercial + salesCount * 0.16, 0, 100);
+  const collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22, 0, 100);
+  database.prepare(`
+    UPDATE saves SET week = ?, game_date = ?, cash = ?, reputation_commercial = ?,
+      reputation_collectors = ?, updated_at = ? WHERE id = ?
+  `).run(week, gameDate, roundMoney(cash), roundMoney(commercial), roundMoney(collectorReputation), new Date().toISOString(), saveId);
+
+  const marketHeadline = `Indice d’arte ${averageMarketChange >= 0 ? 'in crescita' : 'in calo'} del ${Math.abs(averageMarketChange).toFixed(2)}%`;
+  if (headlines.length === 0) headlines.push(marketHeadline);
+  insertNews(
+    database, saveId, week, gameDate, 'Mercato', marketHeadline,
+    `Media delle ${artworkRows.length} opere monitorate. Le variazioni derivano da domanda, reputazione, condizioni e indici di categoria.`,
+    averageMarketChange >= 0 ? 'positive' : 'negative',
+  );
+
+  const reportId = randomUUID();
+  database.prepare(`
+    INSERT INTO weekly_reports (
+      id, save_id, week, game_date, starting_cash, ending_cash, sales_revenue,
+      purchase_costs, operating_costs, sales_count, purchases_count, average_market_change, headlines
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    reportId, saveId, week, gameDate, startingCash, roundMoney(cash), roundMoney(salesRevenue),
+    roundMoney(purchaseCosts), roundMoney(operatingCosts), salesCount, purchasesCount,
+    roundMoney(averageMarketChange), JSON.stringify(headlines),
+  );
+  const report = database.prepare('SELECT * FROM weekly_reports WHERE id = ?').get(reportId) as Row;
+  return mapReport(report);
+}
