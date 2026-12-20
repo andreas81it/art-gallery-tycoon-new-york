@@ -10,11 +10,18 @@ export const CATEGORIES = [
 export const THEMES = [
   'Identità', 'Memoria', 'Cultura urbana', 'Tecnologia', 'Migrazione', 'Natura e clima',
   'Psicologia', 'Guerra e pace', 'Astrattismo', 'Corpo e rappresentazione', 'Archivio', 'Spazio pubblico',
+  'LGBTQ+ e queer art', 'Arte femminista', 'Arte politica', 'Arte sociale', 'Arte afroamericana',
+  'Arte africana', 'Arte indigena', 'Arte asiatica', 'Arte latinoamericana', 'Arte religiosa',
+  'Arte spirituale', 'Arte ecologica', 'Cambiamento climatico', 'Street art', 'Autobiografia',
+  'Pop art', 'Surrealismo', 'Minimalismo', 'Futurismo', 'Ritratto', 'Paesaggio', 'Natura morta',
+  'Architettura', 'Animali', 'Mitologia', 'Musica', 'Sogno', 'Viaggio', 'Tempo e durata',
 ] as const;
 
 export const MOVEMENTS = [
   'Contemporaneo', 'Minimalismo', 'Espressionismo astratto', 'Arte concettuale',
-  'Pop art', 'Arte relazionale', 'New media', 'Realismo poetico',
+  'Pop art', 'Arte relazionale', 'New media', 'Realismo poetico', 'Impressionismo',
+  'Realismo', 'Surrealismo', 'Classico', 'Espressionismo', 'Astrattismo geometrico',
+  'Street art', 'Arte cinetica',
 ] as const;
 
 export const NATIONALITIES = [

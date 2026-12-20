@@ -64,6 +64,40 @@ export interface PlayerProperty {
   property: Property;
 }
 
+export type GalleryRoomType = 'reception' | 'exhibition' | 'vip' | 'office' | 'storage' | 'restoration' | 'archive' | 'events' | 'media' | 'meeting';
+
+export interface GalleryRoom {
+  id: string;
+  floorId: string;
+  name: string;
+  type: GalleryRoomType;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  height: number;
+  wallColor: string;
+  floorColor: string;
+  exhibitionCapacity: number;
+  position: number;
+}
+
+export interface GalleryFloor {
+  id: string;
+  playerPropertyId: string;
+  level: number;
+  name: string;
+  height: number;
+  width: number;
+  depth: number;
+  rooms: GalleryRoom[];
+}
+
+export interface GalleryPlan {
+  playerProperty: PlayerProperty;
+  floors: GalleryFloor[];
+}
+
 export interface Artist {
   id: string;
   name: string;
@@ -80,6 +114,22 @@ export interface Artist {
   productivity: number;
   artworkCount?: number;
 }
+
+export type ArtworkScene = 'ritratto' | 'figura' | 'paesaggio' | 'citta' | 'interno' | 'natura-morta' | 'animale' | 'astratto' | 'concettuale' | 'generativo' | 'scultura';
+
+export const ARTWORK_SCENE_LABELS: Record<ArtworkScene, string> = {
+  ritratto: 'Ritratto',
+  figura: 'Figura e gesto',
+  paesaggio: 'Paesaggio',
+  citta: 'Città e architettura',
+  interno: 'Interno',
+  'natura-morta': 'Natura morta',
+  animale: 'Animale',
+  astratto: 'Composizione astratta',
+  concettuale: 'Lavoro concettuale',
+  generativo: 'Sistema generativo',
+  scultura: 'Scultura',
+};
 
 export interface Artwork {
   id: string;
@@ -107,7 +157,16 @@ export interface Artwork {
   location: string;
   availability: 'market' | 'collection' | 'gallery' | 'auction' | 'museum';
   imageSeed: number;
+  imageScene: ArtworkScene;
+  presentationVersion: number;
   createdWeek: number;
+}
+
+export interface ArtworkPlacement {
+  artwork: Artwork;
+  room: GalleryRoom;
+  floor: GalleryFloor;
+  slot: number;
 }
 
 export interface Auction {

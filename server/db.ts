@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { migrateArtworkPresentations } from './artwork-presentation.js';
 
 export type Row = Record<string, any>;
 
@@ -11,6 +12,7 @@ export function createDatabase(filename: string): DatabaseSync {
   const database = new DatabaseSync(filename);
   database.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   initializeSchema(database);
+  migrateArtworkPresentations(database);
   return database;
 }
 
@@ -73,6 +75,36 @@ export function initializeSchema(database: DatabaseSync): void {
       monthly_obligation REAL NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS gallery_floors (
+      id TEXT PRIMARY KEY,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      player_property_id TEXT NOT NULL REFERENCES player_properties(id) ON DELETE CASCADE,
+      level INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      height REAL NOT NULL,
+      width REAL NOT NULL,
+      depth REAL NOT NULL,
+      UNIQUE(player_property_id, level)
+    );
+
+    CREATE TABLE IF NOT EXISTS gallery_rooms (
+      id TEXT PRIMARY KEY,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      floor_id TEXT NOT NULL REFERENCES gallery_floors(id) ON DELETE CASCADE,
+      player_property_id TEXT NOT NULL REFERENCES player_properties(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      x REAL NOT NULL,
+      z REAL NOT NULL,
+      width REAL NOT NULL,
+      depth REAL NOT NULL,
+      height REAL NOT NULL,
+      wall_color TEXT NOT NULL,
+      floor_color TEXT NOT NULL,
+      exhibition_capacity INTEGER NOT NULL,
+      position INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS artists (
       id TEXT PRIMARY KEY,
       save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
@@ -117,6 +149,8 @@ export function initializeSchema(database: DatabaseSync): void {
       location TEXT NOT NULL,
       availability TEXT NOT NULL,
       image_seed INTEGER NOT NULL,
+      image_scene TEXT NOT NULL DEFAULT '',
+      presentation_version INTEGER NOT NULL DEFAULT 1,
       created_week INTEGER NOT NULL DEFAULT 0
     );
 
@@ -217,6 +251,8 @@ export function initializeSchema(database: DatabaseSync): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_properties_save ON properties(save_id, status, neighborhood);
+    CREATE INDEX IF NOT EXISTS idx_gallery_floors_property ON gallery_floors(player_property_id, level);
+    CREATE INDEX IF NOT EXISTS idx_gallery_rooms_floor ON gallery_rooms(floor_id, position);
     CREATE INDEX IF NOT EXISTS idx_artworks_save ON artworks(save_id, availability, category);
     CREATE INDEX IF NOT EXISTS idx_artworks_artist ON artworks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_artworks_owner ON artworks(save_id, owner);
@@ -225,6 +261,13 @@ export function initializeSchema(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_news_save ON news(save_id, week DESC);
     CREATE INDEX IF NOT EXISTS idx_auctions_save ON auctions(save_id, status, ends_week);
   `);
+  const artworkColumns = database.prepare('PRAGMA table_info(artworks)').all() as Row[];
+  if (!artworkColumns.some((column) => column.name === 'image_scene')) {
+    database.exec("ALTER TABLE artworks ADD COLUMN image_scene TEXT NOT NULL DEFAULT ''");
+  }
+  if (!artworkColumns.some((column) => column.name === 'presentation_version')) {
+    database.exec('ALTER TABLE artworks ADD COLUMN presentation_version INTEGER NOT NULL DEFAULT 1');
+  }
 }
 
 export function localId(saveId: string, id: string): string {

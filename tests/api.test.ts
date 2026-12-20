@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Artwork, Auction, DashboardData, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, Transaction } from '../shared/types';
+import type { Artwork, Auction, DashboardData, GalleryPlan, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, Transaction } from '../shared/types';
 import { createDatabase, type Row } from '../server/db';
 import { createApp } from '../server/index';
 import { advanceSimulation } from '../server/simulation';
@@ -85,6 +85,42 @@ describe('game API', () => {
     const ledger = (await request<Paginated<Transaction>>(`/api/saves/${save.id}/transactions`)).data;
     expect(ledger.total).toBe(1);
     expect(ledger.items[0].amount).toBeCloseTo(-property.price, 2);
+  });
+
+  it('creates a deterministic persistent plan for every floor and room', async () => {
+    const save = await newSave('gallery-plan');
+    const properties = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data;
+    const property = properties.find((item) => item.floors === 2)!;
+    expect(property).toBeDefined();
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'purchase' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const response = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(response.status).toBe(200);
+    expect(response.data.playerProperty.id).toBe(playerPropertyId);
+    expect(response.data.floors).toHaveLength(2);
+    expect(response.data.floors.flatMap((floor) => floor.rooms).length).toBeGreaterThanOrEqual(Math.max(property.rooms, 2));
+    response.data.floors.forEach((floor, level) => {
+      expect(floor.level).toBe(level);
+      expect(floor.width).toBeGreaterThan(0);
+      expect(floor.depth).toBeGreaterThan(0);
+      expect(floor.height).toBeGreaterThan(0);
+      expect(floor.rooms.length).toBeGreaterThan(0);
+      floor.rooms.forEach((room) => {
+        expect(room.floorId).toBe(floor.id);
+        expect(room.width).toBeGreaterThan(0);
+        expect(room.depth).toBeGreaterThan(0);
+        expect(room.exhibitionCapacity).toBeGreaterThanOrEqual(0);
+      });
+    });
+    const repeated = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(repeated.data).toEqual(response.data);
+    const storedFloors = database.prepare('SELECT COUNT(*) AS count FROM gallery_floors WHERE player_property_id = ?').get(playerPropertyId) as Row;
+    const storedRooms = database.prepare('SELECT COUNT(*) AS count FROM gallery_rooms WHERE player_property_id = ?').get(playerPropertyId) as Row;
+    expect(Number(storedFloors.count)).toBe(2);
+    expect(Number(storedRooms.count)).toBe(response.data.floors.flatMap((floor) => floor.rooms).length);
+    const backup = await request<{ data: { gallery_floors: unknown[]; gallery_rooms: unknown[] } }>(`/api/saves/${save.id}/backup`);
+    expect(backup.data.data.gallery_floors).toHaveLength(2);
+    expect(backup.data.data.gallery_rooms).toHaveLength(Number(storedRooms.count));
   });
 
   it('charges rent, deposit and recurring property obligations', async () => {

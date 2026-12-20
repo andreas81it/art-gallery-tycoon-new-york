@@ -42,9 +42,9 @@ export function MapPage({ dashboard, onDashboard, notify }: GamePageProps) {
   ), [properties, borough, neighborhood, status]);
   const selected = properties.find((property) => property.id === selectedId) ?? null;
 
-  function selectProperty(property: Property) {
+  const selectProperty = useCallback((property: Property) => {
     setSelectedId(property.id);
-  }
+  }, []);
 
   async function acquire() {
     if (!selected || !pendingMode) return;
@@ -70,7 +70,7 @@ export function MapPage({ dashboard, onDashboard, notify }: GamePageProps) {
       <div className="map-filters"><div><label>Borough<select value={borough} onChange={(event) => { setBorough(event.target.value); setNeighborhood('all'); }}><option value="all">Tutti</option><option>Manhattan</option><option>Brooklyn</option><option>Queens</option></select></label><label>Quartiere<select value={neighborhood} onChange={(event) => setNeighborhood(event.target.value)}><option value="all">Tutti i quartieri</option>{neighborhoods.map((name) => <option key={name}>{name}</option>)}</select></label><label>Disponibilità<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tutti gli annunci</option><option value="available">Disponibili</option><option value="owned">Acquistati</option><option value="rented">Affittati</option></select></label></div><span>{filtered.length} immobili</span></div>
       {error && <div className="form-error">{error}</div>}
       <div className="map-layout">
-        <aside className="property-list-panel"><header><span className="eyebrow">AVAILABLE STOCK</span><h3>Immobili nel mondo</h3></header>{loading ? <LoadingBlock label="Ricerca degli annunci" /> : <div className="property-list">{filtered.map((property) => <button key={property.id} className={cx('property-list-card', selectedId === property.id && 'active')} onClick={() => selectProperty(property)}><div><span className={cx('property-status', property.status)}>{property.status === 'available' ? 'Disponibile' : property.status === 'owned' ? 'Proprietà' : 'Affitto'}</span><span>{property.borough}</span></div><h4>{property.name}</h4><p><MapPin size={12} /> {property.neighborhood}</p><footer><strong>{formatMoney(property.price, true)}</strong><span>{property.area} m²</span></footer></button>)}{filtered.length === 0 && <EmptyState title="Nessun immobile" description="Modifica i filtri per vedere altri annunci." />}</div>}</aside>
+        <aside className="property-list-panel"><header><span className="eyebrow">AVAILABLE STOCK</span><h3>Immobili nel mondo</h3></header>{loading ? <LoadingBlock label="Ricerca degli annunci" /> : <div className="property-list">{filtered.map((property) => <button key={property.id} className={cx('property-list-card', selectedId === property.id && 'active')} data-floors={property.floors} data-rooms={property.rooms} onClick={() => selectProperty(property)}><div><span className={cx('property-status', property.status)}>{property.status === 'available' ? 'Disponibile' : property.status === 'owned' ? 'Proprietà' : 'Affitto'}</span><span>{property.borough}</span></div><h4>{property.name}</h4><p><MapPin size={12} /> {property.neighborhood}</p><footer><strong>{formatMoney(property.price, true)}</strong><span>{property.area} m²</span></footer></button>)}{filtered.length === 0 && <EmptyState title="Nessun immobile" description="Modifica i filtri per vedere altri annunci." />}</div>}</aside>
         <NewYorkMap properties={filtered} selectedId={selectedId} onSelect={selectProperty} />
         <aside className="property-detail-panel">{selected ? <>
           <div className="property-detail-hero"><Building2 size={30} /><span className={cx('property-status', selected.status)}>{selected.status === 'available' ? 'Disponibile' : selected.status === 'owned' ? 'Tua proprietà' : 'Tua sede in affitto'}</span><h2>{selected.name}</h2><p><MapPin size={14} /> {selected.address}<br />{selected.neighborhood}, {selected.borough}</p></div>

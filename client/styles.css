@@ -278,9 +278,14 @@ h1, h2 { font-family: 'Italiana', Georgia, serif; font-weight: 400; }
 .map-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
 .map-legend .legend-owned { background: var(--green); }
 .map-warning { position: absolute; z-index: 3; right: 12px; bottom: 90px; left: 12px; padding: 10px; background: rgb(251 240 224 / 94%); color: #795747; font-size: 9px; line-height: 1.5; }
-.property-marker { width: 19px; height: 19px; border: 3px solid #fffdf5; border-radius: 50% 50% 50% 0; padding: 0; background: var(--gold); box-shadow: 0 2px 8px rgb(0 0 0 / 35%); transform: rotate(-45deg); transition: scale .15s; }
-.property-marker:hover, .property-marker.selected { scale: 1.45; background: #8f6e35; }
-.property-marker.marker-owned, .property-marker.marker-rented { background: var(--green); }
+.property-marker-anchor.maplibregl-marker { width: 36px; height: 36px; pointer-events: none; }
+.property-marker { position: relative; width: 36px; height: 36px; border: 0; padding: 0; background: transparent; pointer-events: auto; cursor: pointer; }
+.property-marker-pin { position: absolute; inset: 7px; display: block; pointer-events: none; border: 2px solid #fffdf5; border-radius: 50% 50% 50% 0; background: var(--gold); box-shadow: 0 2px 8px rgb(0 0 0 / 35%); transform: rotate(-45deg); transition: background .15s, box-shadow .15s; }
+.property-marker:hover .property-marker-pin { background: #8f6e35; box-shadow: 0 0 0 4px rgb(183 154 103 / 25%), 0 2px 8px rgb(0 0 0 / 35%); }
+.property-marker.selected .property-marker-pin { background: #8f6e35; box-shadow: 0 0 0 3px #fffdf5, 0 0 0 5px #8f6e35; }
+.property-marker.marker-owned .property-marker-pin, .property-marker.marker-rented .property-marker-pin { background: var(--green); }
+.property-marker-label { position: absolute; z-index: 5; bottom: calc(100% + 7px); left: 50%; width: max-content; max-width: 220px; padding: 6px 8px; background: rgb(25 28 24 / 94%); color: #f7f2e8; box-shadow: 0 3px 12px rgb(0 0 0 / 22%); font-size: 9px; line-height: 1.35; white-space: normal; text-align: center; pointer-events: none; opacity: 0; transform: translateX(-50%); transition: opacity .12s; }
+.property-marker:hover .property-marker-label, .property-marker:focus-visible .property-marker-label { opacity: 1; }
 .maplibregl-popup-content { border-radius: 2px; padding: 8px 10px; background: var(--paper); color: var(--ink); font-family: 'DM Sans', sans-serif; font-size: 10px; box-shadow: 0 4px 18px rgb(0 0 0 / 18%); }
 .property-detail-panel { padding: 20px; overflow-y: auto; }
 .property-detail-hero { position: relative; padding-bottom: 16px; border-bottom: 1px solid var(--stone); }
@@ -591,6 +596,36 @@ tbody tr:hover { background: #f5f1e9; }
 .toast-success > svg { color: #9fc3a5; }
 .toast-error > svg { color: #e3a294; }
 
+.gallery-workspace { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(330px, .85fr); gap: 16px; align-items: stretch; }
+.gallery-workspace .gallery-scene { width: 100%; height: 660px; min-height: 600px; }
+.floor-plan-panel { min-width: 0; min-height: 600px; max-height: 660px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d0cabe; background: #f8f5ee; }
+.floor-plan-panel > .panel-header { padding: 18px; border-bottom: 1px solid #ded8cc; }
+.floor-plan-panel > .panel-header h3 { margin: 5px 0 0; font-size: 18px; }
+.floor-tabs { display: flex; gap: 5px; overflow-x: auto; padding: 12px 18px; border-bottom: 1px solid #ded8cc; }
+.floor-tab { flex: 0 0 auto; border: 1px solid #cfc8ba; padding: 7px 10px; background: transparent; color: var(--muted); cursor: pointer; font-size: 8px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.floor-tab.active { border-color: var(--ink-soft); background: var(--ink-soft); color: #f4efe4; }
+.floor-plan-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.floor-plan-card { display: block; width: 100%; min-width: 380px; margin: 0 0 14px; border: 1px solid #d5cec0; padding: 10px; background: #f8f5ee; color: var(--ink); text-align: left; cursor: pointer; }
+.floor-plan-card:last-child { margin-bottom: 0; }
+.floor-plan-card:hover { border-color: var(--gold-dark); }
+.floor-plan-card-header { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 9px; font-size: 9px; }
+.floor-plan-card-header > span { color: var(--muted); font-size: 8px; text-align: right; }
+.floor-plan-svg { display: block; width: 100%; height: auto; min-height: 180px; max-height: 360px; border: 1px solid #c9c1b2; background: #eee9df; }
+.floor-plan-base { fill: #e9e3d8; stroke: #4d5148; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.floor-plan-room-shape { stroke: #4d5148; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.floor-plan-room[data-room-type="exhibition"] .floor-plan-room-shape { fill: #f1eadb; }
+.floor-plan-room[data-room-type="vip"] .floor-plan-room-shape { fill: #e8e0d2; }
+.floor-plan-room[data-room-type="storage"] .floor-plan-room-shape,
+.floor-plan-room[data-room-type="archive"] .floor-plan-room-shape,
+.floor-plan-room[data-room-type="office"] .floor-plan-room-shape,
+.floor-plan-room[data-room-type="meeting"] .floor-plan-room-shape { fill: #e2e7df; }
+.floor-plan-room-name { fill: #343930; font-family: Arial, sans-serif; font-size: .28px; font-weight: 700; pointer-events: none; }
+.floor-plan-room-meta { fill: #77796f; font-family: Arial, sans-serif; font-size: .22px; pointer-events: none; }
+.floor-plan-door { stroke: #f8f5ee; stroke-width: 4; vector-effect: non-scaling-stroke; }
+.floor-plan-artwork-dot { fill: #a5854e; stroke: #fffaf0; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.floor-plan-caption { display: block; margin-top: 8px; color: var(--muted); font-size: 8px; line-height: 1.5; }
+.floor-plan-note { margin: 0; padding: 12px 18px; border-top: 1px solid #ded8cc; color: var(--muted); font-size: 8px; line-height: 1.5; }
+
 @media (min-width: 1600px) {
   .game-shell { grid-template-columns: 270px minmax(0, 1fr); }
   .page-content { padding-inline: 38px; }
@@ -659,6 +694,12 @@ tbody tr:hover { background: #f5f1e9; }
   .map-canvas-wrap { height: 520px; min-height: 520px; }
   .property-detail-panel { display: block; }
   .catalog-toolbar, .auction-intro, .welcome-row, .gallery-heading { align-items: flex-start; flex-direction: column; }
+  .gallery-heading > div:last-child { text-align: left; }
+  .gallery-workspace { grid-template-columns: 1fr; }
+  .gallery-workspace .gallery-scene { height: 580px; min-height: 500px; }
+  .floor-plan-panel { min-height: 0; max-height: none; }
+  .floor-plan-scroll { overflow: visible; }
+  .floor-plan-card { min-width: 0; }
   .catalog-toolbar .search-field { width: 100%; }
   .filter-row { flex-wrap: wrap; }
   .filter-row > span { width: 100%; margin-left: 0; }

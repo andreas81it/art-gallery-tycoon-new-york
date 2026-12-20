@@ -2,27 +2,143 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Box, Focus, Rotate3D } from 'lucide-react';
-import type { Artwork, Property } from '../../shared/types';
+import type { Artwork, ArtworkPlacement, GalleryPlan, GalleryRoom } from '../../shared/types';
 import { api } from '../lib/api';
+import { placementPosition, type FloorSelection } from '../lib/gallery-placement';
 
-export function GalleryScene({ property, artworks, saveId, quality }: {
-  property: Property;
-  artworks: Artwork[];
+function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
+}
+
+function addBox(parent: THREE.Object3D, width: number, height: number, depth: number, color: string, x: number, y: number, z: number, options: THREE.MeshStandardMaterialParameters = {}): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), standard(color, options));
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function addCylinder(parent: THREE.Object3D, radius: number, height: number, color: string, x: number, y: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 20), standard(color));
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function addSphere(parent: THREE.Object3D, radius: number, color: string, x: number, y: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 20, 14), standard(color));
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function makeLabel(title: string, subtitle = ''): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = 'rgba(25, 28, 24, 0.88)';
+  context.fillRect(0, 0, 512, 128);
+  context.fillStyle = '#f4f0e7';
+  context.font = '500 32px "DM Sans", sans-serif';
+  context.textAlign = 'center';
+  context.fillText(title, 256, subtitle ? 52 : 76, 480);
+  if (subtitle) {
+    context.fillStyle = '#c8b78f';
+    context.font = '22px "DM Sans", sans-serif';
+    context.fillText(subtitle, 256, 90, 480);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true }));
+  sprite.scale.set(2.8, 0.7, 1);
+  return sprite;
+}
+
+function addFurniture(roomGroup: THREE.Group, room: GalleryRoom): void {
+  const wood = '#6f5b45';
+  const dark = '#36433b';
+  const fabric = '#8a7d6c';
+  if (room.type === 'reception') {
+    addBox(roomGroup, Math.min(2.4, room.width * 0.55), 0.82, 0.72, dark, 0, 0.41, room.depth * 0.2);
+    addBox(roomGroup, Math.min(2, room.width * 0.45), 0.42, 0.65, fabric, 0, 0.21, -room.depth * 0.15);
+  } else if (room.type === 'office' || room.type === 'meeting') {
+    addBox(roomGroup, Math.min(2, room.width * 0.55), 0.76, 0.85, wood, 0, 0.38, 0);
+    addCylinder(roomGroup, 0.28, 0.45, dark, -0.65, 0.23, 0.85);
+    addCylinder(roomGroup, 0.28, 0.45, dark, 0.65, 0.23, 0.85);
+  } else if (room.type === 'storage' || room.type === 'archive') {
+    const shelfX = room.width / 2 - 0.28;
+    addBox(roomGroup, 0.45, Math.min(1.8, room.height), room.depth * 0.7, wood, -shelfX, 0.9, 0);
+    addBox(roomGroup, 0.45, Math.min(1.8, room.height), room.depth * 0.7, wood, shelfX, 0.9, 0);
+  } else if (room.type === 'restoration') {
+    addBox(roomGroup, Math.min(2.1, room.width * 0.65), 0.14, 1, '#d5d0c4', 0, 0.82, 0);
+    addBox(roomGroup, 0.12, 0.8, 0.12, dark, -0.75, 0.4, -0.35);
+    addBox(roomGroup, 0.12, 0.8, 0.12, dark, 0.75, 0.4, 0.35);
+  } else if (room.type === 'events') {
+    for (let row = 0; row < 2; row += 1) {
+      for (let column = -1; column <= 1; column += 1) {
+        addBox(roomGroup, 0.48, 0.45, 0.48, fabric, column * 0.75, 0.23, row * 0.85 - 0.4);
+      }
+    }
+  } else if (room.type === 'media') {
+    addBox(roomGroup, Math.min(2, room.width * 0.6), 1.05, 0.09, '#1d2c35', 0, 1, -room.depth / 2 + 0.18, { emissive: '#18384a', emissiveIntensity: 0.8 });
+  } else if (room.type === 'vip') {
+    addBox(roomGroup, Math.min(2.2, room.width * 0.6), 0.48, 0.8, '#6f4f4b', 0, 0.24, 0.45);
+    addCylinder(roomGroup, 0.42, 0.35, wood, 0, 0.18, -0.45);
+  } else if (room.type === 'exhibition' && room.depth > 3) {
+    addBox(roomGroup, Math.min(1.8, room.width * 0.45), 0.38, 0.55, fabric, 0, 0.19, room.depth * 0.18);
+  }
+}
+
+function createSculpture(artwork: Artwork): THREE.Group {
+  const group = new THREE.Group();
+  const color = new THREE.Color().setHSL((artwork.imageSeed % 100) / 100, 0.3, 0.38).getStyle();
+  const variant = artwork.imageSeed % 4;
+  if (variant === 0) {
+    const mesh = new THREE.Mesh(new THREE.TorusKnotGeometry(0.3, 0.1, 72, 10, 2, 3), standard(color, { metalness: 0.65, roughness: 0.28 }));
+    mesh.position.y = 1.35;
+    mesh.castShadow = true;
+    group.add(mesh);
+  } else if (variant === 1) {
+    addCylinder(group, 0.28, 0.65, color, 0, 1.05, 0);
+    addSphere(group, 0.22, color, 0, 1.55, 0);
+  } else if (variant === 2) {
+    addBox(group, 0.65, 0.35, 0.65, color, 0, 0.98, 0);
+    addBox(group, 0.45, 0.55, 0.45, color, 0.08, 1.4, 0.04);
+    addSphere(group, 0.2, color, -0.08, 1.85, 0);
+  } else {
+    addBox(group, 0.06, 1.25, 0.06, color, 0, 1.35, 0);
+    addBox(group, 0.85, 0.05, 0.05, color, 0, 1.75, 0);
+    addSphere(group, 0.16, color, -0.4, 1.35, 0);
+    addSphere(group, 0.2, color, 0.4, 1.5, 0);
+  }
+  return group;
+}
+
+export function GalleryScene({ plan, placements, selectedFloor, saveId, quality }: {
+  plan: GalleryPlan;
+  placements: ArtworkPlacement[];
+  selectedFloor: FloorSelection;
   saveId: string;
   quality: 'high' | 'medium' | 'low';
 }) {
   const container = useRef<HTMLDivElement>(null);
   const setView = useRef<(mode: 'perspective' | 'top') => void>(() => undefined);
   const [error, setError] = useState('');
+  const property = plan.playerProperty.property;
 
   useEffect(() => {
     const element = container.current;
     if (!element) return;
+    setError('');
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: quality !== 'low', powerPreference: quality === 'low' ? 'low-power' : 'high-performance' });
     } catch {
-      setError('WebGL non è disponibile in questo browser. Catalogo e gestione restano pienamente utilizzabili.');
+      setError('WebGL non è disponibile in questo browser. La planimetria 2D resta volledigmente utilizzabile.');
       return;
     }
 
@@ -30,9 +146,8 @@ export function GalleryScene({ property, artworks, saveId, quality }: {
     let animationFrame = 0;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#d9d5cc');
-    scene.fog = new THREE.Fog('#d9d5cc', 24, 48);
-    const camera = new THREE.PerspectiveCamera(44, element.clientWidth / Math.max(1, element.clientHeight), 0.1, 120);
-    camera.position.set(10, 7, 12);
+    scene.fog = new THREE.Fog('#d9d5cc', 35, 90);
+    const camera = new THREE.PerspectiveCamera(44, element.clientWidth / Math.max(1, element.clientHeight), 0.1, 180);
     renderer.setSize(element.clientWidth, element.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -45,102 +160,87 @@ export function GalleryScene({ property, artworks, saveId, quality }: {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
-    controls.target.set(0, 1.8, 0);
     controls.minDistance = 4;
-    controls.maxDistance = 34;
+    controls.maxDistance = 100;
     controls.maxPolarAngle = Math.PI / 2.04;
-    controls.update();
-
-    setView.current = (mode) => {
-      if (mode === 'top') {
-        camera.position.set(0, 22, 0.01);
-        controls.target.set(0, 0, 0);
-      } else {
-        camera.position.set(10, 7, 12);
-        controls.target.set(0, 1.8, 0);
-      }
-      controls.update();
-    };
 
     scene.add(new THREE.HemisphereLight('#fff8e9', '#53564f', 2.1));
-    const daylight = new THREE.DirectionalLight('#fff4df', 3.2);
-    daylight.position.set(4, 10, 7);
+    const daylight = new THREE.DirectionalLight('#fff4df', 3.1);
+    daylight.position.set(8, 18, 10);
     daylight.castShadow = quality === 'high';
     daylight.shadow.mapSize.set(1024, 1024);
     scene.add(daylight);
 
-    const width = THREE.MathUtils.clamp(Math.sqrt(property.area) * 0.72, 7, 15);
-    const depth = THREE.MathUtils.clamp(Math.sqrt(property.area) * 0.58, 6, 12);
-    const height = THREE.MathUtils.clamp(property.ceilingHeight, 3.2, 5.8);
-    const room = new THREE.Group();
-    scene.add(room);
-
-    const floorMaterial = new THREE.MeshStandardMaterial({ color: '#b9b09f', roughness: 0.72, metalness: 0.04 });
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(width, 0.16, depth), floorMaterial);
-    floor.position.y = -0.08;
-    floor.receiveShadow = true;
-    room.add(floor);
-
-    const wallMaterial = new THREE.MeshStandardMaterial({ color: '#eee9dd', roughness: 0.92 });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.18), wallMaterial);
-    backWall.position.set(0, height / 2, -depth / 2);
-    backWall.receiveShadow = true;
-    room.add(backWall);
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, height, depth), wallMaterial);
-    leftWall.position.set(-width / 2, height / 2, 0);
-    leftWall.receiveShadow = true;
-    room.add(leftWall);
-
-    const trimMaterial = new THREE.MeshStandardMaterial({ color: '#333831', roughness: 0.55 });
-    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, 0.08), trimMaterial);
-    backTrim.position.set(0, 0.06, -depth / 2 + 0.12);
-    room.add(backTrim);
-    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, depth), trimMaterial);
-    leftTrim.position.set(-width / 2 + 0.12, 0.06, 0);
-    room.add(leftTrim);
-
-    const track = new THREE.Mesh(new THREE.BoxGeometry(width * 0.75, 0.06, 0.08), trimMaterial);
-    track.position.set(0, height - 0.18, -depth * 0.18);
-    room.add(track);
-    for (let index = -1; index <= 1; index += 1) {
-      const spot = new THREE.SpotLight('#fff1d6', 18, 12, Math.PI / 5, 0.5, 1.4);
-      spot.position.set(index * width * 0.25, height - 0.25, -depth * 0.18);
-      spot.target.position.set(index * width * 0.25, 1.2, -depth / 2);
-      scene.add(spot, spot.target);
-      const fixture = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.18, 12), trimMaterial);
-      fixture.position.copy(spot.position);
-      room.add(fixture);
-    }
-
-    if (property.area > 130) {
-      const deskMaterial = new THREE.MeshStandardMaterial({ color: '#3d453e', roughness: 0.5 });
-      const desk = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.85, 0.85), deskMaterial);
-      desk.position.set(width * 0.25, 0.43, depth * 0.22);
-      desk.castShadow = true;
-      room.add(desk);
-      const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.42, 0.65), new THREE.MeshStandardMaterial({ color: '#7b6d5b', roughness: 0.8 }));
-      bench.position.set(-width * 0.12, 0.21, depth * 0.18);
-      bench.castShadow = true;
-      room.add(bench);
-    }
-
+    const visibleFloors = plan.floors.filter((floor) => selectedFloor === 'all' || floor.level === selectedFloor);
+    const maxHeight = Math.max(...plan.floors.map((floor) => floor.height));
+    const floorRise = maxHeight + 1.5;
+    const roomGroups = new Map<string, THREE.Group>();
     const textureLoader = new THREE.TextureLoader();
-    const displayed = artworks.slice(0, 12);
-    const wallArtworks = displayed.filter((artwork) => artwork.category !== 'Scultura').slice(0, 8);
-    wallArtworks.forEach((artwork, index) => {
-      const columns = Math.min(4, Math.max(1, wallArtworks.length));
-      const column = index % columns;
-      const row = Math.floor(index / columns);
-      const x = wallArtworks.length === 1 ? 0 : -width * 0.36 + column * (width * 0.72 / (columns - 1));
-      const y = Math.min(height - 0.85, 1.75 + row * 1.85);
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.52, 1.82, 0.09), new THREE.MeshStandardMaterial({ color: artwork.imageSeed % 2 ? '#b39762' : '#262b27', metalness: 0.45, roughness: 0.35 }));
-      frame.position.set(x, y, -depth / 2 + 0.14);
-      frame.castShadow = true;
-      room.add(frame);
-      const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
-      const picture = new THREE.Mesh(new THREE.PlaneGeometry(1.34, 1.62), material);
-      picture.position.set(x, y, -depth / 2 + 0.195);
-      room.add(picture);
+
+    visibleFloors.forEach((floor) => {
+      const baseY = selectedFloor === 'all' ? floor.level * floorRise : 0;
+      const floorGroup = new THREE.Group();
+      floorGroup.position.y = baseY;
+      scene.add(floorGroup);
+      addBox(floorGroup, floor.width + 0.35, 0.16, floor.depth + 0.35, '#c8c0b2', 0, -0.11, 0);
+
+      floor.rooms.forEach((room) => {
+        const roomGroup = new THREE.Group();
+        roomGroup.position.set(room.x, 0, room.z);
+        floorGroup.add(roomGroup);
+        roomGroups.set(room.id, roomGroup);
+        addBox(roomGroup, room.width, 0.08, room.depth, room.floorColor, 0, 0, 0);
+        const wallHeight = Math.min(room.height, 1.35);
+        const wall = room.wallColor;
+        addBox(roomGroup, room.width, wallHeight, 0.12, wall, 0, wallHeight / 2, -room.depth / 2);
+        addBox(roomGroup, 0.12, wallHeight, room.depth, wall, -room.width / 2, wallHeight / 2, 0);
+        addBox(roomGroup, 0.12, wallHeight, room.depth, wall, room.width / 2, wallHeight / 2, 0);
+        const doorWidth = Math.min(0.9, room.width * 0.3);
+        const segment = Math.max(0.1, (room.width - doorWidth) / 2);
+        addBox(roomGroup, segment, wallHeight, 0.12, wall, -room.width / 2 + segment / 2, wallHeight / 2, room.depth / 2);
+        addBox(roomGroup, segment, wallHeight, 0.12, wall, room.width / 2 - segment / 2, wallHeight / 2, room.depth / 2);
+        addBox(roomGroup, doorWidth, 0.22, 0.12, wall, 0, wallHeight - 0.11, room.depth / 2);
+        addFurniture(roomGroup, room);
+        const label = makeLabel(room.name, `${(room.width * room.depth).toFixed(1)} m²`);
+        label.position.set(0, wallHeight + 0.42, 0);
+        roomGroup.add(label);
+      });
+
+      const floorLabel = makeLabel(floor.name, `${floor.rooms.length} sale`);
+      floorLabel.position.set(-floor.width / 2, 1.8, -floor.depth / 2);
+      floorGroup.add(floorLabel);
+      const spot = new THREE.SpotLight('#fff1d6', 22, 18, Math.PI / 4, 0.55, 1.4);
+      spot.position.set(0, Math.min(floor.height, 4), 1);
+      spot.target.position.set(0, 0, 0);
+      floorGroup.add(spot, spot.target);
+
+      if (selectedFloor === 'all' && floor.level < plan.floors.length - 1) {
+        for (let step = 0; step < 12; step += 1) {
+          addBox(floorGroup, 1.1, 0.12, 0.32, '#8f8678', floor.width / 2 + 0.75, (step + 1) * floorRise / 12, step * 0.28);
+        }
+      }
+    });
+
+    placements.forEach((placement) => {
+      const roomGroup = roomGroups.get(placement.room.id);
+      if (!roomGroup) return;
+      const { room, artwork } = placement;
+      const point = placementPosition(placement);
+      const localX = point.x - room.x;
+      if (artwork.category === 'Scultura') {
+        addCylinder(roomGroup, 0.38, 0.75, '#d8d2c5', localX, 0.38, 0.25);
+        const sculpture = createSculpture(artwork);
+        sculpture.position.set(localX, 0, 0.25);
+        roomGroup.add(sculpture);
+        return;
+      }
+      const frameWidth = Math.min(1.25, room.width * 0.32);
+      const frameZ = -room.depth / 2 + 0.14;
+      addBox(roomGroup, frameWidth + 0.12, 1.12, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', localX, 0.72, frameZ, { metalness: 0.35, roughness: 0.4 });
+      const material = standard('#ffffff', { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
+      const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameWidth, 0.96), material);
+      picture.position.set(localX, 0.72, frameZ + 0.05);
+      roomGroup.add(picture);
       textureLoader.load(api.artworkImage(saveId, artwork.id), (texture) => {
         if (disposed) { texture.dispose(); return; }
         texture.colorSpace = THREE.SRGBColorSpace;
@@ -149,19 +249,19 @@ export function GalleryScene({ property, artworks, saveId, quality }: {
       });
     });
 
-    displayed.filter((artwork) => artwork.category === 'Scultura').slice(0, 4).forEach((artwork, index) => {
-      const x = -width * 0.3 + index * (width * 0.6 / Math.max(1, Math.min(4, displayed.filter((item) => item.category === 'Scultura').length) - 1));
-      const z = index % 2 === 0 ? 0 : depth * 0.18;
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.85, 20), new THREE.MeshStandardMaterial({ color: '#d8d2c5', roughness: 0.85 }));
-      pedestal.position.set(x, 0.43, z);
-      pedestal.castShadow = true;
-      room.add(pedestal);
-      const sculpture = new THREE.Mesh(new THREE.TorusKnotGeometry(0.32, 0.11, 72, 10, 2, 3), new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL((artwork.imageSeed % 100) / 100, 0.28, 0.38), metalness: 0.65, roughness: 0.28 }));
-      sculpture.position.set(x, 1.35, z);
-      sculpture.rotation.set(artwork.imageSeed % 3, artwork.year % 5, 0);
-      sculpture.castShadow = true;
-      room.add(sculpture);
-    });
+    const maxWidth = Math.max(...visibleFloors.map((floor) => floor.width)) + 4;
+    const maxDepth = Math.max(...visibleFloors.map((floor) => floor.depth)) + 3;
+    const totalRise = selectedFloor === 'all' ? (plan.floors.length - 1) * floorRise : 0;
+    const targetY = totalRise / 2 + 0.8;
+    const perspective = new THREE.Vector3(maxWidth * 0.85, totalRise + maxDepth * 0.85 + 4, maxDepth * 1.2);
+    const top = new THREE.Vector3(0, Math.max(maxWidth, maxDepth) * 1.45 + totalRise + 5, 0.01);
+    const applyView = (mode: 'perspective' | 'top') => {
+      camera.position.copy(mode === 'top' ? top : perspective);
+      controls.target.set(0, mode === 'top' ? totalRise / 2 : targetY, 0);
+      controls.update();
+    };
+    setView.current = applyView;
+    applyView('perspective');
 
     const resizeObserver = new ResizeObserver(() => {
       const nextWidth = element.clientWidth;
@@ -171,7 +271,6 @@ export function GalleryScene({ property, artworks, saveId, quality }: {
       renderer.setSize(nextWidth, nextHeight);
     });
     resizeObserver.observe(element);
-
     const animate = () => {
       if (disposed) return;
       controls.update();
@@ -186,25 +285,26 @@ export function GalleryScene({ property, artworks, saveId, quality }: {
       resizeObserver.disconnect();
       controls.dispose();
       scene.traverse((object) => {
-        if (object instanceof THREE.Mesh) {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Sprite) {
           object.geometry.dispose();
           const materials = Array.isArray(object.material) ? object.material : [object.material];
           materials.forEach((material) => {
-            if (material instanceof THREE.MeshStandardMaterial) material.map?.dispose();
+            if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.SpriteMaterial) material.map?.dispose();
             material.dispose();
           });
         }
       });
       renderer.dispose();
       renderer.domElement.remove();
+      setView.current = () => undefined;
     };
-  }, [property, artworks, saveId, quality]);
+  }, [plan, placements, selectedFloor, saveId, quality]);
 
   return (
     <div className="gallery-scene">
       <div ref={container} className="gallery-canvas" />
       {error && <div className="gallery-error">{error}</div>}
-      {!error && <><div className="scene-label"><Box size={16} /><span>{property.name}<small>{property.area} m² · soffitti {property.ceilingHeight} m</small></span></div><div className="scene-controls"><button className="button" onClick={() => setView.current('perspective')}><Rotate3D size={16} /> Prospettiva</button><button className="button" onClick={() => setView.current('top')}><Focus size={16} /> Pianta</button></div><div className="scene-help">Trascina per ruotare · scroll per zoom · tasto destro per pan</div></>}
+      {!error && <><div className="scene-label"><Box size={16} /><span>{property.name}<small>{selectedFloor === 'all' ? `${plan.floors.length} piani · vista esplosa` : plan.floors.find((floor) => floor.level === selectedFloor)?.name} · pareti cutaway</small></span></div><div className="scene-controls"><button className="button" onClick={() => setView.current('perspective')}><Rotate3D size={16} /> Prospettiva</button><button className="button" onClick={() => setView.current('top')}><Focus size={16} /> Pianta</button></div><div className="scene-help">Trascina per ruotare · scroll per zoom · tasto destro per pan</div></>}
     </div>
   );
 }

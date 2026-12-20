@@ -14,9 +14,8 @@ import {
   THEMES,
 } from './content.js';
 import { mapSave } from './mappers.js';
+import { ARTWORK_PRESENTATION_VERSION, reserveArtworkTitle, selectArtworkScene } from './artwork-presentation.js';
 
-const ADJECTIVES = ['Silenziosa', 'Elettrica', 'Interiore', 'Sospesa', 'Nascosta', 'Liquida', 'Ortogonale', 'Selvaggia', 'Lunare', 'Comune'];
-const NOUNS = ['geografia', 'memoria', 'frequenza', 'architettura', 'assenza', 'materia', 'orizzonte', 'traccia', 'dimora', 'segnale'];
 const CONDITIONS = ['Eccellente', 'Ottime', 'Buone', 'Da restaurare'];
 
 export function createGame(database: DatabaseSync, input: NewGameInput): SaveSummary {
@@ -64,6 +63,7 @@ export function createGame(database: DatabaseSync, input: NewGameInput): SaveSum
 
 function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput): void {
   const random = createRandom(`${input.seed}:world-v1`);
+  const presentationRandom = createRandom(`${input.seed}:presentation-v2`);
   const competitorNames = Array.from({ length: 40 }, (_, index) =>
     `${COMPETITOR_PREFIXES[index % COMPETITOR_PREFIXES.length]} ${index < 20 ? 'Gallery' : 'Editions'}`,
   );
@@ -116,7 +116,7 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
       category, reputation, popularity, quotation, rarity, productivity, is_fictional
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
-  const artists: { id: string; name: string; category: number; reputation: number; quotation: number; birth: number; death: number | null }[] = [];
+  const artists: { id: string; name: string; category: number; movement: string; reputation: number; quotation: number; birth: number; death: number | null }[] = [];
 
   for (let index = 0; index < 500; index += 1) {
     const id = `${saveId}-artist-${index}`;
@@ -137,7 +137,7 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
       id, saveId, name, birth, death, nationality, biography, movement,
       CATEGORIES[category].name, reputation, popularity, quotation, rarity, productivity,
     );
-    artists.push({ id, name, category, reputation, quotation, birth, death });
+    artists.push({ id, name, category, movement, reputation, quotation, birth, death });
   }
 
   const artworkStatement = database.prepare(`
@@ -145,14 +145,15 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
       id, save_id, artist_id, title, year, category, subcategory, movement, themes,
       technique, width, height, materials, edition, authenticity, provenance, condition,
       current_value, historical_value, purchase_price, asking_price, owner, location,
-      availability, image_seed, created_week
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0)
+      availability, image_seed, image_scene, presentation_version, created_week
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
   const valuationStatement = database.prepare(`
     INSERT INTO artwork_valuations (save_id, artwork_id, week, game_date, value, reason)
     VALUES (?, ?, 0, ?, ?, 'Valutazione iniziale del mondo simulato')
   `);
   const auctionArtworks = new Set(Array.from({ length: 24 }, (_, index) => index * 13));
+  const usedTitles = new Set<string>();
 
   for (let index = 0; index < 5000; index += 1) {
     const artist = artists[Math.floor(index / 10)];
@@ -160,8 +161,13 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
     const id = `${saveId}-artwork-${index}`;
     const latestYear = artist.death ?? 2024;
     const year = Math.min(latestYear, artist.birth + randomInt(random, 20, Math.max(20, latestYear - artist.birth)));
-    const themes = [THEMES[(index + artist.category) % THEMES.length]];
-    if (index % 3 === 0) themes.push(THEMES[(index * 3 + 2) % THEMES.length]);
+    const themes = [pick(presentationRandom, THEMES)];
+    if (index % 3 === 0) themes.push(pick(presentationRandom, THEMES));
+    const uniqueThemes = [...new Set(themes)];
+    const movement = index % 6 === 0 ? pick(presentationRandom, MOVEMENTS) : artist.movement;
+    const imageSeed = hashString(`${input.seed}:image:${index}`);
+    const presentationInput = { id, imageSeed, category: category.name, movement, themes: uniqueThemes, year };
+    const imageScene = selectArtworkScene(presentationInput);
     const condition = 72 + random() * 28;
     const value = roundMoney(Math.max(350, artist.quotation * (0.32 + random() * 1.75) * (0.7 + condition / 160)));
     const isAuction = auctionArtworks.has(index);
@@ -173,7 +179,7 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
         ? 'Istituzione culturale'
         : `Collezione privata ${index % 1000}`;
     const askingPrice = availability === 'market' ? roundMoney(value * (1.08 + random() * 0.42)) : null;
-    const title = `${pick(random, ADJECTIVES)} ${pick(random, NOUNS)} ${String(index + 1).padStart(4, '0')}`;
+    const title = reserveArtworkTitle(presentationInput, usedTitles);
     artworkStatement.run(
       id,
       saveId,
@@ -181,13 +187,13 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
       title,
       year,
       category.name,
-      category.techniques[index % category.techniques.length],
-      MOVEMENTS[(index + artist.category) % MOVEMENTS.length],
-      JSON.stringify([...new Set(themes)]),
-      category.techniques[(index + 1) % category.techniques.length],
+      pick(presentationRandom, category.techniques),
+      movement,
+      JSON.stringify(uniqueThemes),
+      pick(presentationRandom, category.techniques),
       roundMoney(35 + random() * 240),
       roundMoney(45 + random() * 280),
-      category.materials[index % category.materials.length],
+      pick(presentationRandom, category.materials),
       category.name === 'Fotografia' || category.name === 'Grafica' ? `Esemplare ${1 + (index % 8)}/8` : 'Opera unica',
       index % 17 === 0 ? 'Documentazione parziale' : 'Certificato e attribuzione verificata',
       index % 11 === 0 ? 'Provenienza da ricerca' : 'Collezione privata documentata',
@@ -198,7 +204,9 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
       owner,
       availability === 'market' ? 'Market desk' : availability === 'auction' ? 'Sala aste' : 'Collezione privata',
       availability,
-      hashString(`${input.seed}:image:${index}`),
+      imageSeed,
+      imageScene,
+      ARTWORK_PRESENTATION_VERSION,
     );
     valuationStatement.run(saveId, id, input.startDate, value);
   }

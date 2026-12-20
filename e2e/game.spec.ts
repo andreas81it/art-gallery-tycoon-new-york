@@ -37,7 +37,19 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
   await expect(page.locator('.property-marker')).toHaveCount(30);
   await page.waitForTimeout(6000);
   await page.screenshot({ path: 'test-results/map.png', fullPage: false });
-  await page.locator('.property-list-card').first().click();
+  const firstMarker = page.locator('.property-marker').first();
+  const markerBox = await firstMarker.boundingBox();
+  await firstMarker.hover();
+  await page.waitForTimeout(250);
+  expect(await firstMarker.boundingBox()).toEqual(markerBox);
+  await expect(firstMarker.locator('.property-marker-label')).toHaveCSS('opacity', '1');
+  const expectedPropertyName = await page.locator('.property-list-card h4').first().textContent();
+  await firstMarker.click();
+  await expect(page.locator('.property-detail-hero h2')).toHaveText(expectedPropertyName ?? '');
+  const multiFloorCard = page.locator('.property-list-card[data-floors="2"]').first();
+  await expect(multiFloorCard).toBeVisible();
+  const expectedRoomCount = Math.max(2, Number(await multiFloorCard.getAttribute('data-rooms')));
+  await multiFloorCard.click();
   await page.getByRole('button', { name: /Affitta · deposito/ }).click();
   await page.getByRole('button', { name: 'Conferma affitto', exact: true }).click();
   await expect(page.locator('.owned-banner')).toBeVisible();
@@ -62,12 +74,33 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
 
   await page.locator('.sidebar-nav').getByRole('button', { name: 'La mia galleria 3D', exact: true }).click();
   await expect(page.locator('.gallery-canvas canvas')).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.floor-tab')).toHaveCount(3);
+  await expect(page.locator('.floor-plan-card')).toHaveCount(2);
+  await expect(page.locator('.floor-plan-room')).toHaveCount(expectedRoomCount);
+  await page.locator('.floor-tab[data-floor="1"]').click();
+  await expect(page.locator('.floor-tab[data-floor="1"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.floor-plan-card')).toHaveCount(1);
+  await expect(page.locator('.gallery-canvas canvas')).toBeVisible();
+  await page.locator('.floor-tab[data-floor="all"]').click();
+  await expect(page.locator('.floor-plan-card')).toHaveCount(2);
   await expect(page.locator('.gallery-inventory')).toContainText(artworkTitle ?? '');
   await page.waitForTimeout(1200);
   await page.screenshot({ path: 'test-results/gallery-3d.png', fullPage: true });
 
   await page.locator('.sidebar-nav').getByRole('button', { name: 'Catalogo & artisti', exact: true }).click();
   await expect(page.locator('.catalog-page .artwork-card').first()).toBeVisible();
+  const catalogTitles = await page.locator('.catalog-page .artwork-title').allTextContents();
+  expect(new Set(catalogTitles).size).toBe(catalogTitles.length);
+  const catalogImages = page.locator('.catalog-page .artwork-card img');
+  const imageSources = await catalogImages.evaluateAll((images) => images.map((image) => image.getAttribute('src')));
+  expect(new Set(imageSources).size).toBe(imageSources.length);
+  const imageScenes = await catalogImages.evaluateAll((images) => images.map((image) => image.getAttribute('data-scene')));
+  expect(new Set(imageScenes).size).toBeGreaterThan(3);
+  await expect.poll(() => catalogImages.evaluateAll((images) => images.filter((image) => {
+    const bounds = image.getBoundingClientRect();
+    return bounds.top < window.innerHeight && bounds.bottom > 0;
+  }).every((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await page.screenshot({ path: 'test-results/catalog.png', fullPage: false });
   await page.locator('.segmented-control').getByRole('button', { name: 'Artisti', exact: true }).click();
   await expect(page.locator('.artist-card').first()).toBeVisible();
 

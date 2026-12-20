@@ -1,0 +1,198 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { GalleryFloor, GalleryPlan, GalleryRoom, GalleryRoomType, PlayerProperty } from '../shared/types.js';
+import { createRandom, pick } from '../shared/rng.js';
+import type { Row } from './db.js';
+import { mapProperty } from './mappers.js';
+
+const ROOM_TYPES: GalleryRoomType[] = ['exhibition', 'exhibition', 'vip', 'office', 'storage', 'restoration', 'archive', 'events', 'media', 'meeting'];
+const ROOM_NAMES: Record<GalleryRoomType, string> = {
+  reception: 'Reception',
+  exhibition: 'Sala espositiva',
+  vip: 'Sala VIP',
+  office: 'Ufficio curatoriale',
+  storage: 'Deposito',
+  restoration: 'Laboratorio di restauro',
+  archive: 'Archivio',
+  events: 'Spazio eventi',
+  media: 'Area multimediale',
+  meeting: 'Sala riunioni',
+};
+const WALL_COLORS = ['#eee9dd', '#e5e0d5', '#dfe5df', '#e8e0d4', '#e2e2eb'];
+const FLOOR_COLORS = ['#b9b09f', '#a89f8f', '#c2b8a6', '#9fa89f', '#b5aa9b'];
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function playerPropertyFromRow(row: Row): PlayerProperty {
+  return {
+    id: String(row.player_property_id),
+    propertyId: String(row.property_id),
+    tenure: row.tenure as PlayerProperty['tenure'],
+    acquiredWeek: Number(row.acquired_week),
+    paidAmount: Number(row.paid_amount),
+    monthlyObligation: Number(row.monthly_obligation),
+    property: mapProperty(row),
+  };
+}
+
+function getPlayerProperty(database: DatabaseSync, saveId: string, playerPropertyId: string): { playerProperty: PlayerProperty; seed: string } | null {
+  const row = database.prepare(`
+    SELECT pp.id AS player_property_id, pp.property_id, pp.tenure, pp.acquired_week,
+      pp.paid_amount, pp.monthly_obligation, p.*, s.seed
+    FROM player_properties pp
+    JOIN properties p ON p.id = pp.property_id
+    JOIN saves s ON s.id = pp.save_id
+    WHERE pp.id = ? AND pp.save_id = ?
+  `).get(playerPropertyId, saveId) as Row | undefined;
+  return row ? { playerProperty: playerPropertyFromRow(row), seed: String(row.seed) } : null;
+}
+
+function distribute(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((accumulator, value) => accumulator + value, 0);
+  return weights.map((weight) => round1(total * weight / sum));
+}
+
+export function createPropertyPlan(database: DatabaseSync, saveId: string, playerPropertyId: string): boolean {
+  const existing = database.prepare('SELECT 1 AS present FROM gallery_floors WHERE player_property_id = ? AND save_id = ? LIMIT 1').get(playerPropertyId, saveId);
+  if (existing) return true;
+  const record = getPlayerProperty(database, saveId, playerPropertyId);
+  if (!record) return false;
+  const { playerProperty, seed } = record;
+  const { property } = playerProperty;
+  const random = createRandom(`${seed}:gallery-plan-v1:${playerPropertyId}`);
+  const floorCount = Math.max(1, property.floors);
+  const roomCount = Math.max(property.rooms, floorCount);
+  if (property.rooms < roomCount) {
+    database.prepare('UPDATE properties SET rooms = ? WHERE id = ? AND save_id = ?').run(roomCount, property.id, saveId);
+  }
+
+  const floorInsert = database.prepare(`
+    INSERT INTO gallery_floors (id, save_id, player_property_id, level, name, height, width, depth)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const roomInsert = database.prepare(`
+    INSERT INTO gallery_rooms (
+      id, save_id, floor_id, player_property_id, name, type, x, z, width, depth,
+      height, wall_color, floor_color, exhibition_capacity, position
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const counts = Array.from({ length: floorCount }, () => 1);
+  for (let index = floorCount; index < roomCount; index += 1) counts[index % floorCount] += 1;
+  let globalRoomIndex = 0;
+
+  for (let level = 0; level < floorCount; level += 1) {
+    const floorId = `${playerPropertyId}-floor-${level}`;
+    const floorArea = property.area / floorCount;
+    const width = round1(clamp(Math.sqrt(floorArea * 1.45) * (0.92 + random() * 0.16), 7, 18));
+    const depth = round1(clamp(floorArea / width, 4.5, 22));
+    const height = property.ceilingHeight;
+    floorInsert.run(floorId, saveId, playerPropertyId, level, level === 0 ? 'Piano terra' : `Piano ${level}`, height, width, depth);
+
+    const count = counts[level];
+    const columns = count === 1 ? 1 : count <= 4 ? 2 : 3;
+    const rows = Math.ceil(count / columns);
+    const gap = 0.55;
+    const columnWeights = Array.from({ length: columns }, () => 0.82 + random() * 0.36);
+    const rowWeights = Array.from({ length: rows }, () => 0.86 + random() * 0.28);
+    const widths = distribute(width - gap * (columns - 1), columnWeights);
+    const depths = distribute(depth - gap * (rows - 1), rowWeights);
+    const xStarts = widths.map((_, index) => -width / 2 + widths.slice(0, index).reduce((sum, value) => sum + value, 0) + gap * index);
+    const zStarts = depths.map((_, index) => -depth / 2 + depths.slice(0, index).reduce((sum, value) => sum + value, 0) + gap * index);
+    const usedNames = new Map<string, number>();
+
+    for (let roomIndex = 0; roomIndex < count; roomIndex += 1) {
+      const column = roomIndex % columns;
+      const row = Math.floor(roomIndex / columns);
+      const roomWidth = widths[column];
+      const roomDepth = depths[row];
+      let type: GalleryRoomType;
+      if (globalRoomIndex === 0) type = 'reception';
+      else if (globalRoomIndex === 1 || (roomIndex === 0 && level > 0)) type = 'exhibition';
+      else type = pick(random, ROOM_TYPES);
+      const baseName = type === 'exhibition' ? `Sala ${String.fromCharCode(65 + (globalRoomIndex % 26))}` : ROOM_NAMES[type];
+      const nameCount = (usedNames.get(baseName) ?? 0) + 1;
+      usedNames.set(baseName, nameCount);
+      const name = nameCount === 1 ? baseName : `${baseName} ${nameCount}`;
+      const capacity = type === 'exhibition'
+        ? clamp(Math.floor(roomWidth * roomDepth / 18), 2, 6)
+        : type === 'vip' ? 2 : type === 'reception' ? 1 : 0;
+      const roomId = `${floorId}-room-${roomIndex}`;
+      roomInsert.run(
+        roomId,
+        saveId,
+        floorId,
+        playerPropertyId,
+        name,
+        type,
+        round1(xStarts[column] + roomWidth / 2),
+        round1(zStarts[row] + roomDepth / 2),
+        roomWidth,
+        roomDepth,
+        height,
+        pick(random, WALL_COLORS),
+        pick(random, FLOOR_COLORS),
+        capacity,
+        globalRoomIndex,
+      );
+      globalRoomIndex += 1;
+    }
+  }
+  return true;
+}
+
+function ensurePropertyPlan(database: DatabaseSync, saveId: string, playerPropertyId: string): void {
+  const existing = database.prepare('SELECT 1 AS present FROM gallery_floors WHERE player_property_id = ? AND save_id = ? LIMIT 1').get(playerPropertyId, saveId);
+  if (existing) return;
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    createPropertyPlan(database, saveId, playerPropertyId);
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPropertyId: string): GalleryPlan | null {
+  const record = getPlayerProperty(database, saveId, playerPropertyId);
+  if (!record) return null;
+  ensurePropertyPlan(database, saveId, playerPropertyId);
+  const floorRows = database.prepare(`
+    SELECT * FROM gallery_floors WHERE save_id = ? AND player_property_id = ? ORDER BY level
+  `).all(saveId, playerPropertyId) as Row[];
+  const roomStatement = database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position');
+  const floors: GalleryFloor[] = floorRows.map((floor) => {
+    const rooms: GalleryRoom[] = (roomStatement.all(floor.id, saveId) as Row[]).map((room) => ({
+      id: String(room.id),
+      floorId: String(room.floor_id),
+      name: String(room.name),
+      type: room.type as GalleryRoomType,
+      x: Number(room.x),
+      z: Number(room.z),
+      width: Number(room.width),
+      depth: Number(room.depth),
+      height: Number(room.height),
+      wallColor: String(room.wall_color),
+      floorColor: String(room.floor_color),
+      exhibitionCapacity: Number(room.exhibition_capacity),
+      position: Number(room.position),
+    }));
+    return {
+      id: String(floor.id),
+      playerPropertyId: String(floor.player_property_id),
+      level: Number(floor.level),
+      name: String(floor.name),
+      height: Number(floor.height),
+      width: Number(floor.width),
+      depth: Number(floor.depth),
+      rooms,
+    };
+  });
+  const refreshed = getPlayerProperty(database, saveId, playerPropertyId);
+  return { playerProperty: refreshed?.playerProperty ?? record.playerProperty, floors };
+}

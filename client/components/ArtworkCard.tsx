@@ -19,7 +19,7 @@ export function ArtworkCard({ artwork, saveId, onOpen }: { artwork: Artwork; sav
   return (
     <article className="artwork-card">
       <button className="artwork-image-button" onClick={() => onOpen(artwork.id)} aria-label={`Apri ${artwork.title}`}>
-        <img src={`/api/saves/${saveId}/artworks/${artwork.id}/image.svg`} alt={`${artwork.title} di ${artwork.artistName}`} loading="lazy" />
+        <img src={`/api/saves/${saveId}/artworks/${artwork.id}/image.svg`} alt={`${artwork.title} di ${artwork.artistName}`} loading="lazy" data-scene={artwork.imageScene} />
         <span className={cx('artwork-status', artwork.owner === 'player' && 'owned')}>{availabilityLabel(artwork)}</span>
         <span className="artwork-open-icon"><ArrowUpRight size={17} /></span>
       </button>

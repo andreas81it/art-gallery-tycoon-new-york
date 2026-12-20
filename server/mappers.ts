@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   Artwork,
+  ArtworkScene,
   Artist,
   Auction,
   DashboardData,
@@ -85,6 +86,8 @@ export function mapArtwork(row: Row): Artwork {
     location: String(row.location),
     availability: row.availability as Artwork['availability'],
     imageSeed: Number(row.image_seed),
+    imageScene: String(row.image_scene) as ArtworkScene,
+    presentationVersion: Number(row.presentation_version),
     createdWeek: Number(row.created_week),
   };
 }

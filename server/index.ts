@@ -21,6 +21,7 @@ import {
 } from './mappers.js';
 import { advanceSimulation, insertNews, insertTransaction } from './simulation.js';
 import { artworkImageSvg } from './artwork-image.js';
+import { createPropertyPlan, getGalleryPlan } from './gallery-plan.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -185,13 +186,15 @@ export function createApp(database: DatabaseSync) {
 
       database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(paidAmount, new Date().toISOString(), saveId);
       database.prepare('UPDATE properties SET status = ? WHERE id = ?').run(mode === 'purchase' ? 'owned' : 'rented', propertyId);
+      const playerPropertyId = randomUUID();
       database.prepare(`
         INSERT INTO player_properties (id, save_id, property_id, tenure, acquired_week, paid_amount, monthly_obligation)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(
-        randomUUID(), saveId, propertyId, mode, Number(save.week), paidAmount,
+        playerPropertyId, saveId, propertyId, mode, Number(save.week), paidAmount,
         mode === 'rent' ? Number(property.monthly_rent) : 0,
       );
+      createPropertyPlan(database, saveId, playerPropertyId);
       insertTransaction(
         database, saveId, Number(save.week), String(save.game_date),
         mode === 'purchase' ? 'property_purchase' : 'property_rent', -paidAmount,
@@ -205,6 +208,13 @@ export function createApp(database: DatabaseSync) {
       );
     });
     response.json(getDashboard(database, saveId));
+  });
+
+  app.get('/api/saves/:saveId/properties/:playerPropertyId/plan', (request, response) => {
+    requireSave(database, request.params.saveId);
+    const plan = getGalleryPlan(database, request.params.saveId, request.params.playerPropertyId);
+    if (!plan) throw new ApiError(404, 'Planimetria non trovata');
+    response.json(plan);
   });
 
   app.get('/api/saves/:saveId/artworks', (request, response) => {
@@ -439,7 +449,7 @@ export function createApp(database: DatabaseSync) {
   app.get('/api/saves/:saveId/backup', (request, response) => {
     const save = requireSave(database, request.params.saveId);
     const tables = [
-      'properties', 'player_properties', 'artists', 'artworks', 'artwork_valuations',
+      'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artists', 'artworks', 'artwork_valuations',
       'transactions', 'auctions', 'collectors', 'competitors', 'news', 'weekly_reports', 'market_indices',
     ];
     const data: Record<string, unknown> = { save };

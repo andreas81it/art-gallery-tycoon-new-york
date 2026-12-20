@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { BadgeCheck, MapPin, Tag, Trash2, UserRound } from 'lucide-react';
 import type { ArtworkDetail } from '../lib/api';
+import { ARTWORK_SCENE_LABELS } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDate, formatMoney, formatPercent } from '../lib/format';
 import { ConfirmDialog, LoadingBlock, ValueChart } from './ui';
@@ -84,7 +85,7 @@ export function ArtworkDetailModal({ saveId, artworkId, cash, onClose, onUpdated
         <header className="artwork-detail-topbar"><span className="eyebrow">CATALOGUE RAISONNÉ · {artwork.id.slice(-12)}</span><button className="button button-ghost" onClick={onClose} disabled={busy}>Chiudi</button></header>
         <div className="artwork-detail-scroll">
           <div className="artwork-detail-main">
-            <div className="artwork-detail-image"><img src={`/api/saves/${saveId}/artworks/${artwork.id}/image.svg`} alt={`${artwork.title} di ${artwork.artistName}`} /><span>Immagine vettoriale originale generata per questo artista immaginario</span></div>
+            <div className="artwork-detail-image"><img src={`/api/saves/${saveId}/artworks/${artwork.id}/image.svg`} alt={`${artwork.title} di ${artwork.artistName}`} /><span>Illustrazione procedurale originale · {ARTWORK_SCENE_LABELS[artwork.imageScene]} · non è una riproduzione fotografica</span></div>
             <div className="artwork-detail-copy"><span className="eyebrow">{artwork.category} · {artwork.subcategory}</span><h2>{artwork.title}</h2><h3>{artwork.artistName}, {artwork.year}</h3><div className="artwork-themes">{artwork.themes.map((theme) => <span key={theme}>{theme}</span>)}</div><p className="artwork-movement">{artwork.movement} · {artwork.technique}</p>
               <div className="artwork-valuation"><div><span>Valore stimato attuale</span><strong>{formatMoney(artwork.currentValue)}</strong><small className={totalChange >= 0 ? 'positive' : 'negative'}>{formatPercent(totalChange)} dall’inizio</small></div>{artwork.askingPrice !== null && <div><span>Prezzo richiesto</span><strong>{formatMoney(artwork.askingPrice)}</strong><small>Prezzo e stima restano distinti</small></div>}</div>
               <div className="artwork-owner"><MapPin size={16} /><div><span>{availabilityLabel(artwork)}</span><strong>{artwork.location}</strong></div></div>
@@ -96,7 +97,7 @@ export function ArtworkDetailModal({ saveId, artworkId, cash, onClose, onUpdated
             </div>
           </div>
           <div className="artwork-detail-grid">
-            <section><h3>Scheda tecnica</h3><dl className="detail-list"><div><dt>Dimensioni</dt><dd>{artwork.width} × {artwork.height} cm</dd></div><div><dt>Materiali</dt><dd>{artwork.materials}</dd></div><div><dt>Edizione</dt><dd>{artwork.edition}</dd></div><div><dt>Autenticità</dt><dd>{artwork.authenticity}</dd></div><div><dt>Provenienza</dt><dd>{artwork.provenance}</dd></div><div><dt>Condizioni</dt><dd>{artwork.condition}/100</dd></div><div><dt>Prezzo di acquisto</dt><dd>{artwork.purchasePrice === null ? 'Non registrato' : formatMoney(artwork.purchasePrice)}</dd></div></dl></section>
+            <section><h3>Scheda tecnica</h3><dl className="detail-list"><div><dt>Soggetto</dt><dd>{ARTWORK_SCENE_LABELS[artwork.imageScene]}</dd></div><div><dt>Dimensioni</dt><dd>{artwork.width} × {artwork.height} cm</dd></div><div><dt>Materiali</dt><dd>{artwork.materials}</dd></div><div><dt>Edizione</dt><dd>{artwork.edition}</dd></div><div><dt>Autenticità</dt><dd>{artwork.authenticity}</dd></div><div><dt>Provenienza</dt><dd>{artwork.provenance}</dd></div><div><dt>Condizioni</dt><dd>{artwork.condition}/100</dd></div><div><dt>Prezzo di acquisto</dt><dd>{artwork.purchasePrice === null ? 'Non registrato' : formatMoney(artwork.purchasePrice)}</dd></div></dl></section>
             <section><h3>L’artista</h3><div className="artist-detail-head"><span><UserRound size={22} /></span><div><strong>{artist.name}</strong><small>{artist.nationality} · {artist.birthYear}{artist.deathYear ? `–${artist.deathYear}` : '– vivente'}</small></div></div><p>{artist.biography}</p><div className="artist-detail-meta"><span><BadgeCheck size={14} /> Artista immaginario</span><span>Reputazione {Math.round(artist.reputation)}/100</span><span>Popolarità {Math.round(artist.popularity)}/100</span></div></section>
           </div>
           <section className="valuation-history"><header><div><span className="eyebrow">PROVENIENCE & VALUE</span><h3>Storico delle quotazioni</h3></div><span>{valuations.length} registrazioni</span></header><ValueChart points={valuations} />{valuations.length > 0 && <div className="valuation-reason"><strong>Settimana {valuations[valuations.length - 1].week} · {formatDate(valuations[valuations.length - 1].gameDate)}</strong><p>{valuations[valuations.length - 1].reason}</p></div>}</section>

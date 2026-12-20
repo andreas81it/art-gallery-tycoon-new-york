@@ -11,16 +11,17 @@ A persistent, full-stack art-gallery management simulator with a real relational
 - Deterministic initial world per save:
   - 30 simulated properties in 15 real NYC neighborhoods;
   - 500 explicitly fictional artists;
-  - 5,000 distinct artworks with original deterministic SVG images;
+  - 5,000 artworks with unique full and base titles, 42 themes, 16 movements, and original deterministic SVG images across 11 subject families;
   - 1,000 collectors and 40 competitor galleries;
   - 24 timed auctions.
-- MapLibre map with live OpenStreetMap tiles and a local vector OSM fallback containing 13,490 real road/water features. Geography is real; addresses, prices, and availability are simulated and labeled as such.
+- MapLibre map with live OpenStreetMap tiles and a local vector OSM fallback containing 13,490 real road/water features. Geography is real; addresses, prices, and availability are simulated and labeled as such. Stable hit targets and move-end anti-collision offsets keep overlapping properties selectable without hover movement.
 - Property purchase or rent with atomic cash checks, deposits, first month, recurring costs every four weeks, and net-worth updates.
+- A dedicated persistent plan for every acquired property: `gallery_floors` and `gallery_rooms` store every floor, room, dimension, function, and exhibition capacity. The same plan drives the 2D SVG plan and the Three.js scene, with all-floor exploded and single-floor views.
 - Catalog and artist search, filters, sorting, pagination, artwork details, technical/provenance data, and valuation history.
 - Market desk purchases, player listings/unlistings, autonomous collector purchases, competitor market activity, bids, counterbids, auction settlement, and unpaid-lot fallback.
 - Weekly simulation for 1, 4, or 12 weeks plus automatic advance: valuations, category indices, artist reputation, operating costs, sales, news, and detailed reports.
 - Financial dashboard separating cash, theoretical artwork value, real estate, debt, transactions, and recurring obligations.
-- Three.js viewer derived from the selected property and actual owned artworks, with orbit/zoom, top view, frames, sculptures, lights, and persistent quality settings. Up to 12 artworks are rendered in the scene.
+- Three.js viewer derived from the persistent property plan and actual owned artworks, with orbit/zoom, top view, cutaway walls, room labels, furniture, stairs, frames, sculptures, lights, and persistent quality settings. Up to 48 artworks are placed according to room capacity.
 - Local hero image and local DM Sans/Italiana fonts; no runtime font or image CDN is required.
 
 ## Stack
@@ -71,7 +72,7 @@ npm run build
 npm audit
 ```
 
-The Vitest suite covers world counts, distinct SVG assets, deterministic sequences across independent saves, file persistence after reopening, pagination, property purchase/rent, recurring costs, artwork trading, insufficient funds, auction wins and unpaid lots, autonomous sales, competitor solvency, settings, backup, and deletion.
+The Vitest suite covers world counts, 5,000 unique full/base titles, all 11 subject families, deterministic and duplicate-attribute-free SVG assets, full-catalog legacy migration without economic changes, deterministic sequences across independent saves, file persistence after reopening, pagination, property purchase/rent, persistent multi-floor plans and backup, recurring costs, artwork trading, insufficient funds, auction wins and unpaid lots, autonomous sales, competitor solvency, settings, backup, and deletion.
 
 Browser E2E:
 
@@ -81,7 +82,7 @@ npx playwright install-deps chromium
 npm run test:e2e
 ```
 
-The Playwright test starts the real dev servers and completes gallery creation, property rental, artwork purchase, weekly advancement, reload persistence, 3D rendering, catalog/artists, bidding, valuations, finance, news, settings, and backup download. It also verifies local hero/font/GeoJSON assets. Test artifacts are written to `test-results/`.
+The Playwright test starts the real dev servers and completes gallery creation, marker hover/click with an unchanged bounding box, two-floor property rental, artwork purchase, weekly advancement, reload persistence, 2D/3D floor isolation, catalog title/scene/image diversity and visible SVG decoding, artists, bidding, valuations, finance, news, settings, and backup download. It also verifies local hero/font/GeoJSON assets. Test artifacts are written to `test-results/`.
 
 To use an isolated E2E database:
 
@@ -106,7 +107,7 @@ e2e/                    Playwright user-journey test
 ## Data and licenses
 
 - All initial artists are **fictional**. No invented biography is attributed to a real person.
-- Artwork SVGs are original deterministic vector compositions generated from each artwork’s seed, category, and themes; they are not images of real artworks.
+- Artwork SVGs are original deterministic procedural illustrations generated from each artwork’s seed, category, movement, themes, and stored subject. They include portraits, figures, landscapes, cities, interiors, still lifes, animals, abstract and conceptual work, generative systems, and sculptures. They are not images of real artworks, not photorealistic paintings/photographs, and not evidence of historical accuracy. Presentation version 3 migrates legacy fictional titles/subjects at startup without changing valuations, ownership, or transactions.
 - OpenStreetMap data © OpenStreetMap contributors, ODbL 1.0. See `public/data/ATTRIBUTION.md` and rebuild with `python3 scripts/build_osm_fallback.py`.
 - DM Sans and Italiana: SIL Open Font License; license texts are in `public/fonts/`.
 - Hero photograph: Unsplash License; see `public/images/ATTRIBUTION.md`.
@@ -115,7 +116,7 @@ e2e/                    Playwright user-journey test
 
 These modules are intentionally absent rather than represented by decorative buttons:
 
-- Full room/grid builder, editing, first-person mode, and complete furnishing system; the current 3D module is a viewer.
+- Full room/grid builder, plan editing, first-person mode, and complete furnishing system; the current 3D module is a viewer driven by a deterministic persistent plan, not an editor.
 - Real historical artists and licensed historical artwork imagery.
 - Employees, exhibitions, vernissages, fairs, critics, contracts, museum loans, security, conservation, and insurance.
 - All seven acquisition channels, complex negotiations, financing, taxes, and complete accounting statements.
