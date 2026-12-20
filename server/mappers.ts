@@ -13,7 +13,7 @@ import type {
   WeeklyReport,
 } from '../shared/types.js';
 import type { Row } from './db.js';
-import { getSecurityScore } from './operations.js';
+import { getOperationalEffects, getSecurityScore, scheduleFromRow } from './operations.js';
 
 export function mapSave(row: Row): SaveSummary {
   return {
@@ -147,7 +147,7 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
 
   const propertyRows = database.prepare(`
     SELECT pp.id AS player_property_id, pp.property_id, pp.tenure, pp.acquired_week,
-      pp.paid_amount, pp.monthly_obligation, p.*
+      pp.paid_amount, pp.monthly_obligation, pp.open_days, pp.open_time, pp.close_time, pp.ticket_price, p.*
     FROM player_properties pp
     JOIN properties p ON p.id = pp.property_id
     WHERE pp.save_id = ?
@@ -160,6 +160,7 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
     acquiredWeek: Number(row.acquired_week),
     paidAmount: Number(row.paid_amount),
     monthlyObligation: Number(row.monthly_obligation),
+    ...scheduleFromRow(row),
     property: mapProperty(row),
   }));
 
@@ -170,10 +171,9 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
   const operations = database.prepare(`
     SELECT
       (SELECT COUNT(*) FROM employees WHERE save_id = ? AND status = 'active') AS staff_count,
-      (SELECT COUNT(*) FROM gallery_installations WHERE save_id = ? AND active = 1) AS installations_count,
-      (SELECT COALESCE(SUM(salary), 0) FROM employees WHERE save_id = ? AND status = 'active') AS salaries,
-      (SELECT COALESCE(SUM(monthly_cost), 0) FROM gallery_installations WHERE save_id = ? AND active = 1) AS installation_costs
-  `).get(saveId, saveId, saveId, saveId) as Row;
+      (SELECT COUNT(*) FROM gallery_installations WHERE save_id = ? AND active = 1 AND room_id IS NOT NULL) AS installations_count
+  `).get(saveId, saveId) as Row;
+  const effects = getOperationalEffects(database, saveId);
   const securityScore = getSecurityScore(database, saveId);
   const damaged = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND owner = 'player' AND condition_status IN ('damaged', 'under_restoration')").get(saveId) as Row;
   const stolen = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND owner = 'player' AND condition_status = 'stolen'").get(saveId) as Row;
@@ -181,8 +181,8 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
     .filter((item) => item.tenure === 'purchase')
     .reduce((total, item) => total + item.property.price, 0);
   const monthlyObligations = properties.reduce(
-    (total, item) => total + item.monthlyObligation + item.property.monthlyCost,
-    Number(operations.salaries) + Number(operations.installation_costs),
+    (total, item) => total + item.monthlyObligation + item.property.monthlyCost * effects.operatingMultiplier,
+    effects.monthlySalaries + effects.monthlyInstallations,
   );
   const inventoryValue = Number(inventory.value);
   const cash = Number(saveRow.cash);
@@ -272,6 +272,10 @@ export function mapReport(row: Row): WeeklyReport {
     endingCash: Number(row.ending_cash),
     salesRevenue: Number(row.sales_revenue),
     servicesRevenue: Number(row.services_revenue ?? 0),
+    ticketRevenue: Number(row.ticket_revenue ?? 0),
+    eventsRevenue: Number(row.events_revenue ?? 0),
+    visitorsCount: Number(row.visitors_count ?? 0),
+    eventsCount: Number(row.events_count ?? 0),
     purchaseCosts: Number(row.purchase_costs),
     operatingCosts: Number(row.operating_costs),
     incidentsCount: Number(row.incidents_count ?? 0),

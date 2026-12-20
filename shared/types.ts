@@ -1,4 +1,4 @@
-export type PageName = 'dashboard' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'finance' | 'news' | 'settings';
+export type PageName = 'dashboard' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'finance' | 'news' | 'settings';
 
 export interface SaveSummary {
   id: string;
@@ -61,6 +61,10 @@ export interface PlayerProperty {
   acquiredWeek: number;
   paidAmount: number;
   monthlyObligation: number;
+  openDays: number[];
+  openTime: string;
+  closeTime: string;
+  ticketPrice: number;
   property: Property;
 }
 
@@ -96,6 +100,8 @@ export interface GalleryFloor {
 export interface GalleryPlan {
   playerProperty: PlayerProperty;
   floors: GalleryFloor[];
+  placements: ArtworkPlacement[];
+  installations: GalleryInstallation[];
 }
 
 export interface Artist {
@@ -229,6 +235,10 @@ export interface InstallationDefinition {
   serviceWeekly: number;
   reputationBonus: number;
   restorationDiscount: number;
+  width: number;
+  depth: number;
+  height: number;
+  capacityCost: number;
 }
 
 export interface GalleryInstallation extends InstallationDefinition {
@@ -236,11 +246,70 @@ export interface GalleryInstallation extends InstallationDefinition {
   playerPropertyId: string;
   installedWeek: number;
   active: boolean;
+  floorId: string | null;
+  roomId: string | null;
+  floorLevel: number | null;
+  roomName: string | null;
+  x: number;
+  z: number;
 }
 
 export interface InstallationResponse {
   catalog: InstallationDefinition[];
   installed: GalleryInstallation[];
+}
+
+export interface EventConfiguration {
+  eventType: string;
+  title: string;
+  eventWeek: number;
+  floorLevel: number;
+  ticketPrice: number;
+  foodType: string;
+  foodQuality: string;
+  wineType: string;
+  whiteWine: string;
+  redWine: string;
+  wineQuality: string;
+  cocktailType: string;
+  cocktailQuality: string;
+  champagneType: string;
+  champagneQuality: string;
+  softDrinkType: string;
+  softDrinkQuality: string;
+}
+
+export interface EventQuote {
+  baseCost: number;
+  foodCost: number;
+  beverageCost: number;
+  staffCost: number;
+  totalCost: number;
+  expectedVisitors: number;
+  potentialRevenue: number;
+  reputationEffect: number;
+  popularityEffect: number;
+  salesEffect: number;
+  qualityScore: number;
+}
+
+export interface GalleryEvent {
+  id: string;
+  playerPropertyId: string;
+  floorLevel: number;
+  eventType: string;
+  title: string;
+  eventWeek: number;
+  status: 'planned' | 'completed' | 'cancelled';
+  ticketPrice: number;
+  totalCost: number;
+  expectedVisitors: number;
+  actualVisitors: number | null;
+  revenue: number;
+  reputationEffect: number;
+  popularityEffect: number;
+  salesEffect: number;
+  configuration: EventConfiguration;
 }
 
 export interface Auction {
@@ -293,6 +362,10 @@ export interface WeeklyReport {
   endingCash: number;
   salesRevenue: number;
   servicesRevenue: number;
+  ticketRevenue: number;
+  eventsRevenue: number;
+  visitorsCount: number;
+  eventsCount: number;
   purchaseCosts: number;
   operatingCosts: number;
   incidentsCount: number;

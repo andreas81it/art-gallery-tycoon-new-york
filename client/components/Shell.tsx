@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  BarChart3, Box, ChevronRight, GalleryHorizontalEnd, Gavel, LayoutDashboard,
+  BarChart3, Box, CalendarDays, ChevronRight, GalleryHorizontalEnd, Gavel, LayoutDashboard,
   LogOut, Map, Menu, Newspaper, Pause, Play, Settings, Store, UsersRound, WalletCards, X,
 } from 'lucide-react';
 import type { DashboardData, PageName } from '../../shared/types';
@@ -11,6 +11,7 @@ const NAVIGATION: { id: PageName; label: string; icon: typeof LayoutDashboard }[
   { id: 'map', label: 'Mappa di New York', icon: Map },
   { id: 'gallery', label: 'La mia galleria 3D', icon: Box },
   { id: 'operations', label: 'Operations', icon: UsersRound },
+  { id: 'events', label: 'Eventi & orari', icon: CalendarDays },
   { id: 'catalog', label: 'Catalogo & artisti', icon: GalleryHorizontalEnd },
   { id: 'market', label: 'Market desk', icon: Store },
   { id: 'auctions', label: 'Aste', icon: Gavel },
@@ -24,6 +25,7 @@ const TITLES: Record<PageName, { eyebrow: string; title: string }> = {
   map: { eyebrow: 'Real estate', title: 'Mappa immobiliare di New York' },
   gallery: { eyebrow: 'Spazio espositivo', title: 'La mia galleria in 3D' },
   operations: { eyebrow: 'People & collection care', title: 'Personale, spazi e conservazione' },
+  events: { eyebrow: 'Programming & hospitality', title: 'Eventi, orari e bigliettazione' },
   catalog: { eyebrow: 'Collezione', title: 'Catalogo opere e artisti' },
   market: { eyebrow: 'Acquisizioni', title: 'Market desk' },
   auctions: { eyebrow: 'Bidding room', title: 'Aste pubbliche' },

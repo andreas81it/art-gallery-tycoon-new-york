@@ -111,6 +111,14 @@ describe('deterministic world and persistence', () => {
       legacy.exec(`
         CREATE TABLE saves (id TEXT PRIMARY KEY);
         CREATE TABLE artists (id TEXT PRIMARY KEY);
+        CREATE TABLE player_properties (
+          id TEXT PRIMARY KEY, save_id TEXT, property_id TEXT, tenure TEXT,
+          acquired_week INTEGER, paid_amount REAL, monthly_obligation REAL
+        );
+        CREATE TABLE gallery_installations (
+          id TEXT PRIMARY KEY, save_id TEXT, player_property_id TEXT, catalog_key TEXT,
+          name TEXT, kind TEXT, cost REAL, monthly_cost REAL, installed_week INTEGER, active INTEGER
+        );
         CREATE TABLE artworks (
           id TEXT PRIMARY KEY, save_id TEXT, artist_id TEXT, category TEXT,
           availability TEXT, owner TEXT, condition REAL
@@ -121,6 +129,12 @@ describe('deterministic world and persistence', () => {
       expect(columns.some((column) => column.name === 'condition_status')).toBe(true);
       const indexes = legacy.prepare('PRAGMA index_list(artworks)').all() as Row[];
       expect(indexes.some((index) => index.name === 'idx_artworks_condition')).toBe(true);
+      const propertyColumns = legacy.prepare('PRAGMA table_info(player_properties)').all() as Row[];
+      expect(propertyColumns.some((column) => column.name === 'open_days')).toBe(true);
+      expect(propertyColumns.some((column) => column.name === 'ticket_price')).toBe(true);
+      const installationColumns = legacy.prepare('PRAGMA table_info(gallery_installations)').all() as Row[];
+      expect(installationColumns.some((column) => column.name === 'room_id')).toBe(true);
+      expect(installationColumns.some((column) => column.name === 'width')).toBe(true);
     } finally {
       legacy.close();
     }

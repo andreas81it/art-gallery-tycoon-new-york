@@ -23,7 +23,7 @@ export function ReportModal({ reports, onClose }: { reports: WeeklyReport[]; onC
         <div><span>Costi operativi</span><strong>{formatMoney(latest.operatingCosts)}</strong></div>
         <div><span>Mercato medio</span><strong className={latest.averageMarketChange >= 0 ? 'positive' : 'negative'}>{formatPercent(latest.averageMarketChange)}</strong></div>
       </div>
-      <div className="report-incident-summary"><span>Incidenti: <strong>{latest.incidentsCount}</strong></span><span>Restauri completati: <strong>{latest.restorationsCount}</strong></span>{reports.length > 1 && <span>Periodo: {totals.incidents} incidenti · {totals.restorations} restauri</span>}</div>
+      <div className="report-incident-summary"><span>Visitatori: <strong>{latest.visitorsCount}</strong> · Biglietti: <strong>{formatMoney(latest.ticketRevenue)}</strong></span><span>Eventi: <strong>{latest.eventsCount}</strong> · Ricavi: <strong>{formatMoney(latest.eventsRevenue)}</strong></span><span>Incidenti: <strong>{latest.incidentsCount}</strong></span><span>Restauri completati: <strong>{latest.restorationsCount}</strong></span>{reports.length > 1 && <span>Periodo: {totals.incidents} incidenti · {totals.restorations} restauri</span>}</div>
       <div className="report-headlines"><h3>Avvenimenti rilevanti</h3>{latest.headlines.map((headline, index) => <div key={`${headline}-${index}`}><span>{String(index + 1).padStart(2, '0')}</span><p>{headline}</p></div>)}</div>
       <div className="modal-actions"><button className="button button-primary" onClick={onClose}>Continua a giocare</button></div>
     </Modal>

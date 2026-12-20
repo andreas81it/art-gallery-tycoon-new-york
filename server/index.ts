@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import type { NewGameInput, Paginated } from '../shared/types.js';
+import type { EventConfiguration, EventQuote, NewGameInput, Paginated } from '../shared/types.js';
 import { createRandom, roundMoney } from '../shared/rng.js';
 import { createDatabase, localId, type Row } from './db.js';
 import { createGame } from './seed.js';
@@ -24,6 +24,8 @@ import { artworkImageSvg } from './artwork-image.js';
 import { createPropertyPlan, getGalleryPlan } from './gallery-plan.js';
 import { getInstallations, getStaff, INSTALLATION_CATALOG } from './operations.js';
 import { attemptRecovery, getConservation, getRestorationQuote } from './conservation.js';
+import { assignArtworkToFloor, assignInstallationToFloor, saveInstallationSpot } from './spatial.js';
+import { eventQuoteForProperty, listEvents, mapEvent } from './events.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -99,6 +101,13 @@ function validateNewGame(body: Partial<NewGameInput>): NewGameInput {
     startDate,
     seed: seed.slice(0, 120),
   };
+}
+
+function throwEventError(error: unknown): never {
+  const message = error instanceof Error ? error.message : 'Configurazione evento non valida';
+  if (message === 'PROPERTY_NOT_FOUND') throw new ApiError(404, 'Sede non trovata');
+  if (message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano dell’evento non trovato');
+  throw new ApiError(400, message);
 }
 
 function minimumBid(auction: Row): number {
@@ -217,6 +226,64 @@ export function createApp(database: DatabaseSync) {
     const plan = getGalleryPlan(database, request.params.saveId, request.params.playerPropertyId);
     if (!plan) throw new ApiError(404, 'Planimetria non trovata');
     response.json(plan);
+  });
+
+  app.put('/api/saves/:saveId/properties/:playerPropertyId/placements/:artworkId', (request, response) => {
+    const saveId = request.params.saveId;
+    const playerPropertyId = request.params.playerPropertyId;
+    const artworkId = request.params.artworkId;
+    const floorLevel = Number(request.body?.floorLevel);
+    if (!Number.isInteger(floorLevel) || floorLevel < 0) throw new ApiError(400, 'Piano di destinazione non valido');
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const property = database.prepare('SELECT id FROM player_properties WHERE id = ? AND save_id = ?').get(playerPropertyId, saveId);
+      if (!property) throw new ApiError(404, 'Sede non trovata');
+      const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
+      if (!artwork) throw new ApiError(404, 'Opera non trovata');
+      if (artwork.owner !== 'player' || artwork.availability !== 'gallery' || !['ok', 'damaged'].includes(String(artwork.condition_status))) {
+        throw new ApiError(409, 'Solo le opere fisicamente presenti in galleria possono essere spostate');
+      }
+      createPropertyPlan(database, saveId, playerPropertyId);
+      try {
+        assignArtworkToFloor(database, saveId, playerPropertyId, artworkId, floorLevel, Number(save.week));
+      } catch (error) {
+        if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
+        if (error instanceof Error && error.message === 'NO_CAPACITY') throw new ApiError(409, 'Il piano scelto non ha slot liberi: sposta un’opera o riduci gli ingombri');
+        throw error;
+      }
+    });
+    response.json(getGalleryPlan(database, saveId, playerPropertyId));
+  });
+
+  app.patch('/api/saves/:saveId/properties/:playerPropertyId/schedule', (request, response) => {
+    const saveId = request.params.saveId;
+    const playerPropertyId = request.params.playerPropertyId;
+    const openDays: number[] = Array.isArray(request.body?.openDays)
+      ? Array.from(new Set<number>(request.body.openDays.map((value: unknown) => Number(value))))
+      : [];
+    const openTime = String(request.body?.openTime ?? '');
+    const closeTime = String(request.body?.closeTime ?? '');
+    const ticketPrice = Number(request.body?.ticketPrice);
+    const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    if (openDays.length === 0 || openDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+      throw new ApiError(400, 'Seleziona almeno un giorno di apertura valido');
+    }
+    if (!timePattern.test(openTime) || !timePattern.test(closeTime) || minutes(closeTime) <= minutes(openTime)) {
+      throw new ApiError(400, 'Gli orari di apertura non sono validi');
+    }
+    if (!Number.isFinite(ticketPrice) || ticketPrice < 0 || ticketPrice > 1000) {
+      throw new ApiError(400, 'Il biglietto deve essere tra 0 e 1.000 USD');
+    }
+    transaction(database, () => {
+      requireSave(database, saveId);
+      const result = database.prepare(`
+        UPDATE player_properties SET open_days = ?, open_time = ?, close_time = ?, ticket_price = ?
+        WHERE id = ? AND save_id = ?
+      `).run(openDays.sort().join(','), openTime, closeTime, roundMoney(ticketPrice), playerPropertyId, saveId);
+      if (result.changes === 0) throw new ApiError(404, 'Sede non trovata');
+    });
+    response.json(getGalleryPlan(database, saveId, playerPropertyId));
   });
 
   app.get('/api/saves/:saveId/artworks', (request, response) => {
@@ -480,6 +547,8 @@ export function createApp(database: DatabaseSync) {
     const saveId = request.params.saveId;
     const playerPropertyId = String(request.body?.playerPropertyId ?? '');
     const catalogKey = String(request.body?.catalogKey ?? '');
+    const floorLevel = Number(request.body?.floorLevel);
+    if (!Number.isInteger(floorLevel) || floorLevel < 0) throw new ApiError(400, 'Seleziona il piano di installazione');
     transaction(database, () => {
       const save = requireSave(database, saveId);
       const definition = INSTALLATION_CATALOG.find((item) => item.key === catalogKey);
@@ -489,12 +558,23 @@ export function createApp(database: DatabaseSync) {
       const duplicate = database.prepare('SELECT id FROM gallery_installations WHERE save_id = ? AND player_property_id = ? AND catalog_key = ?').get(saveId, playerPropertyId, catalogKey);
       if (duplicate) throw new ApiError(409, 'Installazione già presente in questa sede');
       if (Number(save.cash) < definition.cost) throw new ApiError(400, 'Liquidità insufficiente per l’installazione');
+      createPropertyPlan(database, saveId, playerPropertyId);
+      const installationId = randomUUID();
+      let spot: ReturnType<typeof assignInstallationToFloor>;
+      try {
+        spot = assignInstallationToFloor(database, saveId, playerPropertyId, installationId, definition, floorLevel);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
+        if (error instanceof Error && error.message === 'NO_SPACE') throw new ApiError(409, 'Spazio insufficiente nel piano: sposta le opere o scegli un altro piano');
+        throw error;
+      }
       database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(definition.cost, new Date().toISOString(), saveId);
       database.prepare(`
         INSERT INTO gallery_installations (
-          id, save_id, player_property_id, catalog_key, name, kind, cost, monthly_cost, installed_week, active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-      `).run(randomUUID(), saveId, playerPropertyId, catalogKey, definition.name, definition.kind, definition.cost, definition.monthlyCost, Number(save.week));
+          id, save_id, player_property_id, catalog_key, name, kind, cost, monthly_cost, installed_week, active,
+          floor_id, room_id, x, z, width, depth, height
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+      `).run(installationId, saveId, playerPropertyId, catalogKey, definition.name, definition.kind, definition.cost, definition.monthlyCost, Number(save.week), spot.floor.id, spot.room.id, spot.x, spot.z, definition.width, definition.depth, definition.height);
       insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'installation', -definition.cost, 'Allestimento galleria', `Installazione: ${definition.name}`);
       insertNews(database, saveId, Number(save.week), String(save.game_date), 'Galleria', `Installazione attivata: ${definition.name}`, `${definition.effectLabel}. Costo ricorrente: ${definition.monthlyCost.toLocaleString('en-US')} USD ogni quattro settimane.`, 'positive');
     });
@@ -503,10 +583,30 @@ export function createApp(database: DatabaseSync) {
 
   app.patch('/api/saves/:saveId/installations/:installationId', (request, response) => {
     const saveId = request.params.saveId;
-    requireSave(database, saveId);
-    const active = Number(request.body?.active ? 1 : 0);
-    const result = database.prepare('UPDATE gallery_installations SET active = ? WHERE id = ? AND save_id = ?').run(active, request.params.installationId, saveId);
-    if (result.changes === 0) throw new ApiError(404, 'Installazione non trovata');
+    const installationId = request.params.installationId;
+    transaction(database, () => {
+      requireSave(database, saveId);
+      const installation = database.prepare('SELECT * FROM gallery_installations WHERE id = ? AND save_id = ?').get(installationId, saveId) as Row | undefined;
+      if (!installation) throw new ApiError(404, 'Installazione non trovata');
+      if (request.body?.active !== undefined) {
+        database.prepare('UPDATE gallery_installations SET active = ? WHERE id = ? AND save_id = ?').run(Number(request.body.active ? 1 : 0), installationId, saveId);
+      }
+      if (request.body?.floorLevel !== undefined) {
+        const floorLevel = Number(request.body.floorLevel);
+        const definition = INSTALLATION_CATALOG.find((item) => item.key === installation.catalog_key);
+        if (!definition || !Number.isInteger(floorLevel) || floorLevel < 0) throw new ApiError(400, 'Piano di installazione non valido');
+        createPropertyPlan(database, saveId, String(installation.player_property_id));
+        try {
+          const spot = assignInstallationToFloor(database, saveId, String(installation.player_property_id), installationId, definition, floorLevel);
+          saveInstallationSpot(database, installationId, definition, spot);
+        } catch (error) {
+          if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
+          if (error instanceof Error && error.message === 'NO_SPACE') throw new ApiError(409, 'Spazio insufficiente nel piano scelto');
+          throw error;
+        }
+      }
+      database.prepare('UPDATE saves SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), saveId);
+    });
     response.json({ installations: getInstallations(database, saveId), dashboard: getDashboard(database, saveId) });
   });
 
@@ -567,6 +667,63 @@ export function createApp(database: DatabaseSync) {
     response.json({ ...result!, artwork: getArtwork(database, saveId, artworkId), dashboard: getDashboard(database, saveId) });
   });
 
+  app.get('/api/saves/:saveId/events', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(listEvents(database, request.params.saveId));
+  });
+
+  app.post('/api/saves/:saveId/events/quote', (request, response) => {
+    const saveId = request.params.saveId;
+    requireSave(database, saveId);
+    try {
+      response.json(eventQuoteForProperty(
+        database,
+        saveId,
+        String(request.body?.playerPropertyId ?? ''),
+        request.body?.configuration as EventConfiguration,
+      ));
+    } catch (error) {
+      throwEventError(error);
+    }
+  });
+
+  app.post('/api/saves/:saveId/events', (request, response) => {
+    const saveId = request.params.saveId;
+    const playerPropertyId = String(request.body?.playerPropertyId ?? '');
+    const configuration = request.body?.configuration as EventConfiguration;
+    let eventId = '';
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      if (!configuration || !Number.isInteger(configuration.eventWeek) || configuration.eventWeek <= Number(save.week) || configuration.eventWeek > Number(save.week) + 12) {
+        throw new ApiError(400, 'Scegli una settimana futura entro le prossime 12');
+      }
+      let quote: EventQuote;
+      try {
+        quote = eventQuoteForProperty(database, saveId, playerPropertyId, configuration);
+      } catch (error) {
+        throwEventError(error);
+      }
+      if (Number(save.cash) < quote.totalCost) throw new ApiError(400, `Liquidità insufficiente: l’evento costa ${quote.totalCost.toLocaleString('en-US')} USD`);
+      eventId = randomUUID();
+      database.prepare(`
+        INSERT INTO gallery_events (
+          id, save_id, player_property_id, floor_level, event_type, title, event_week, status,
+          ticket_price, total_cost, expected_visitors, actual_visitors, revenue, reputation_effect,
+          popularity_effect, sales_effect, configuration, created_week
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?)
+      `).run(
+        eventId, saveId, playerPropertyId, configuration.floorLevel, configuration.eventType, configuration.title.trim(), configuration.eventWeek,
+        roundMoney(configuration.ticketPrice), quote.totalCost, quote.expectedVisitors,
+        quote.reputationEffect, quote.popularityEffect, quote.salesEffect, JSON.stringify(configuration), Number(save.week),
+      );
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(quote.totalCost, new Date().toISOString(), saveId);
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'event_planning', -quote.totalCost, 'Organizzazione eventi', `Evento: ${configuration.title.trim()}`, null);
+      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Eventi', `${configuration.title.trim()} è in programmazione`, `Settimana ${configuration.eventWeek}: ${quote.expectedVisitors} ospiti attesi. Costo autorizzato ${quote.totalCost.toLocaleString('en-US')} USD.`, 'positive');
+    });
+    const row = database.prepare('SELECT * FROM gallery_events WHERE id = ?').get(eventId) as Row;
+    response.status(201).json({ event: mapEvent(row), events: listEvents(database, saveId), dashboard: getDashboard(database, saveId) });
+  });
+
   app.post('/api/saves/:saveId/simulate', (request, response) => {
     const saveId = request.params.saveId;
     requireSave(database, saveId);
@@ -600,8 +757,8 @@ export function createApp(database: DatabaseSync) {
   app.get('/api/saves/:saveId/backup', (request, response) => {
     const save = requireSave(database, request.params.saveId);
     const tables = [
-      'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'employees', 'gallery_installations',
-      'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
+      'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artwork_placements', 'employees', 'gallery_installations',
+      'gallery_events', 'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
       'news', 'weekly_reports', 'market_indices',
     ];
     const data: Record<string, unknown> = { save };

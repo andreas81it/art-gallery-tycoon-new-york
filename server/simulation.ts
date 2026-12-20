@@ -7,7 +7,8 @@ import { CATEGORIES } from './content.js';
 import { clamp, money } from './format.js';
 import { mapReport } from './mappers.js';
 import { completeRestorations, processIncidents } from './conservation.js';
-import { getOperationalEffects } from './operations.js';
+import { getOperationalEffects, openHoursPerWeek, scheduleFromRow } from './operations.js';
+import { completeScheduledEvents } from './events.js';
 
 export function insertTransaction(
   database: DatabaseSync,
@@ -69,6 +70,13 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   let cash = startingCash;
   let salesRevenue = 0;
   let servicesRevenue = 0;
+  let ticketRevenue = 0;
+  let eventsRevenue = 0;
+  let visitorsCount = 0;
+  let eventsCount = 0;
+  let eventReputation = 0;
+  let eventPopularity = 0;
+  let eventSalesBonus = 0;
   let purchaseCosts = 0;
   let operatingCosts = 0;
   let salesCount = 0;
@@ -157,13 +165,52 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     );
   }
 
+  const properties = database.prepare(`
+    SELECT pp.*, p.area, p.name FROM player_properties pp JOIN properties p ON p.id = pp.property_id
+    WHERE pp.save_id = ? ORDER BY pp.acquired_week
+  `).all(saveId) as Row[];
+  for (const property of properties) {
+    const schedule = scheduleFromRow(property);
+    const dailyHours = openHoursPerWeek([1], schedule.openTime, schedule.closeTime);
+    const random = createRandom(`${seed}:${week}:visitors:${localId(saveId, String(property.property_id))}`);
+    const priceFactor = Math.min(1, Math.max(0.2, 1 - schedule.ticketPrice / 200));
+    const potential = schedule.openDays.length * (3 + dailyHours * 1.4) * (0.55 + Number(save.reputation_commercial) / 100) * (1 + effects.salesBonus);
+    const visitors = Math.max(0, Math.round(potential * priceFactor * (0.75 + random() * 0.5)));
+    const revenue = roundMoney(visitors * schedule.ticketPrice);
+    visitorsCount += visitors;
+    ticketRevenue = roundMoney(ticketRevenue + revenue);
+    if (revenue > 0) {
+      cash += revenue;
+      insertTransaction(database, saveId, week, gameDate, 'tickets', revenue, String(property.name), `Biglietti: ${visitors} visitatori`);
+    }
+  }
+  servicesRevenue = roundMoney(servicesRevenue + ticketRevenue);
+  if (ticketRevenue > 0) headlines.push(`Biglietti: ${visitorsCount} visitatori, ${money(ticketRevenue)}`);
+
+  const completedEvents = completeScheduledEvents(database, saveId, week);
+  for (const event of completedEvents) {
+    cash += event.revenue;
+    servicesRevenue = roundMoney(servicesRevenue + event.revenue);
+    eventsRevenue = roundMoney(eventsRevenue + event.revenue);
+    visitorsCount += event.actualVisitors;
+    eventsCount += 1;
+    eventReputation += event.reputationEffect;
+    eventPopularity += event.popularityEffect;
+    eventSalesBonus += event.salesEffect;
+    headlines.push(`${event.title}: ${event.actualVisitors} ospiti, ${money(event.revenue)}`);
+    insertTransaction(database, saveId, week, gameDate, 'event_revenue', event.revenue, 'Biglietteria eventi', `Evento: ${event.title}`);
+    insertNews(database, saveId, week, gameDate, 'Eventi', `${event.title} si è concluso`, `${event.actualVisitors} partecipanti e ${money(event.revenue)} di bigliettazione. Reputazione +${event.reputationEffect}, popolarità +${event.popularityEffect}, bonus vendite +${Math.round(event.salesEffect * 100)}%.`, event.reputationEffect >= 0 ? 'positive' : 'negative');
+  }
+
   if (week % 4 === 0) {
     const obligations = database.prepare(`
-      SELECT COALESCE(SUM(pp.monthly_obligation + p.monthly_cost), 0) AS total
+      SELECT pp.monthly_obligation, p.monthly_cost
       FROM player_properties pp JOIN properties p ON p.id = pp.property_id
       WHERE pp.save_id = ?
-    `).get(saveId) as Row;
-    const propertyCosts = Number(obligations.total);
+    `).all(saveId) as Row[];
+    const fixedPropertyCosts = obligations.reduce((total, row) => total + Number(row.monthly_obligation), 0);
+    const variablePropertyCosts = obligations.reduce((total, row) => total + Number(row.monthly_cost), 0);
+    const propertyCosts = roundMoney(fixedPropertyCosts + variablePropertyCosts * effects.operatingMultiplier);
     operatingCosts = roundMoney(propertyCosts + effects.monthlySalaries + effects.monthlyInstallations);
     if (propertyCosts > 0) {
       cash -= propertyCosts;
@@ -195,7 +242,7 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     const value = Number(artwork.current_value);
     const ratio = askingPrice / Math.max(1, value);
     const baseProbability = ratio <= 1 ? 0.24 : ratio <= 1.2 ? 0.11 : ratio <= 1.5 ? 0.035 : 0.008;
-    const probability = Math.min(0.88, baseProbability + reputationCommercial * 0.0008 + effects.salesBonus);
+    const probability = Math.min(0.92, baseProbability + reputationCommercial * 0.0008 + effects.salesBonus + eventSalesBonus);
     if (random() > probability || collectors.length === 0) continue;
 
     const start = Math.floor(random() * collectors.length);
@@ -321,13 +368,14 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
 
   const averageMarketChange = artworkRows.length > 0 ? changeSum / artworkRows.length : 0;
   const incidentPenalty = incidents.length * 0.55;
-  const commercial = clamp(reputationCommercial + salesCount * 0.16 + effects.reputationBonus - incidentPenalty, 0, 100);
-  const collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22 + effects.reputationBonus * 0.5 - incidentPenalty, 0, 100);
-  const artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
+  const commercial = clamp(reputationCommercial + salesCount * 0.16 + effects.reputationBonus + eventReputation - incidentPenalty, 0, 100);
+  const collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22 + effects.reputationBonus * 0.5 + eventReputation * 0.7 - incidentPenalty, 0, 100);
+  const artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 + eventReputation * 0.6 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
+  const internationalReputation = clamp(Number(save.reputation_international) + eventPopularity * 0.5, 0, 100);
   database.prepare(`
     UPDATE saves SET week = ?, game_date = ?, cash = ?, reputation_commercial = ?,
-      reputation_collectors = ?, reputation_artistic = ?, updated_at = ? WHERE id = ?
-  `).run(week, gameDate, roundMoney(cash), roundMoney(commercial), roundMoney(collectorReputation), roundMoney(artisticReputation), new Date().toISOString(), saveId);
+      reputation_collectors = ?, reputation_artistic = ?, reputation_international = ?, updated_at = ? WHERE id = ?
+  `).run(week, gameDate, roundMoney(cash), roundMoney(commercial), roundMoney(collectorReputation), roundMoney(artisticReputation), roundMoney(internationalReputation), new Date().toISOString(), saveId);
 
   const marketHeadline = `Indice d’arte ${averageMarketChange >= 0 ? 'in crescita' : 'in calo'} del ${Math.abs(averageMarketChange).toFixed(2)}%`;
   if (headlines.length === 0) headlines.push(marketHeadline);
@@ -341,11 +389,13 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   database.prepare(`
     INSERT INTO weekly_reports (
       id, save_id, week, game_date, starting_cash, ending_cash, sales_revenue, services_revenue,
+      ticket_revenue, events_revenue, visitors_count, events_count,
       purchase_costs, operating_costs, incidents_count, restorations_count,
       sales_count, purchases_count, average_market_change, headlines
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     reportId, saveId, week, gameDate, startingCash, roundMoney(cash), roundMoney(salesRevenue), roundMoney(servicesRevenue),
+    roundMoney(ticketRevenue), roundMoney(eventsRevenue), visitorsCount, eventsCount,
     roundMoney(purchaseCosts), roundMoney(operatingCosts), incidents.length, completedRestorations.length,
     salesCount, purchasesCount, roundMoney(averageMarketChange), JSON.stringify(headlines),
   );

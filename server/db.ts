@@ -74,7 +74,11 @@ export function initializeSchema(database: DatabaseSync): void {
       tenure TEXT NOT NULL,
       acquired_week INTEGER NOT NULL,
       paid_amount REAL NOT NULL,
-      monthly_obligation REAL NOT NULL
+      monthly_obligation REAL NOT NULL,
+      open_days TEXT NOT NULL DEFAULT '1,2,3,4,5',
+      open_time TEXT NOT NULL DEFAULT '10:00',
+      close_time TEXT NOT NULL DEFAULT '18:00',
+      ticket_price REAL NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS gallery_floors (
@@ -135,7 +139,46 @@ export function initializeSchema(database: DatabaseSync): void {
       monthly_cost REAL NOT NULL,
       installed_week INTEGER NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
+      floor_id TEXT,
+      room_id TEXT,
+      x REAL NOT NULL DEFAULT 0,
+      z REAL NOT NULL DEFAULT 0,
+      width REAL NOT NULL DEFAULT 0,
+      depth REAL NOT NULL DEFAULT 0,
+      height REAL NOT NULL DEFAULT 0,
       UNIQUE(save_id, player_property_id, catalog_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS artwork_placements (
+      artwork_id TEXT PRIMARY KEY REFERENCES artworks(id) ON DELETE CASCADE,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      player_property_id TEXT NOT NULL REFERENCES player_properties(id) ON DELETE CASCADE,
+      floor_id TEXT NOT NULL REFERENCES gallery_floors(id) ON DELETE CASCADE,
+      room_id TEXT NOT NULL REFERENCES gallery_rooms(id) ON DELETE CASCADE,
+      slot INTEGER NOT NULL,
+      updated_week INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(room_id, slot)
+    );
+
+    CREATE TABLE IF NOT EXISTS gallery_events (
+      id TEXT PRIMARY KEY,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      player_property_id TEXT NOT NULL REFERENCES player_properties(id) ON DELETE CASCADE,
+      floor_level INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      event_week INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'planned',
+      ticket_price REAL NOT NULL DEFAULT 0,
+      total_cost REAL NOT NULL,
+      expected_visitors INTEGER NOT NULL,
+      actual_visitors INTEGER,
+      revenue REAL NOT NULL DEFAULT 0,
+      reputation_effect REAL NOT NULL DEFAULT 0,
+      popularity_effect REAL NOT NULL DEFAULT 0,
+      sales_effect REAL NOT NULL DEFAULT 0,
+      configuration TEXT NOT NULL,
+      created_week INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS artists (
@@ -281,6 +324,10 @@ export function initializeSchema(database: DatabaseSync): void {
       ending_cash REAL NOT NULL,
       sales_revenue REAL NOT NULL,
       services_revenue REAL NOT NULL DEFAULT 0,
+      ticket_revenue REAL NOT NULL DEFAULT 0,
+      events_revenue REAL NOT NULL DEFAULT 0,
+      visitors_count INTEGER NOT NULL DEFAULT 0,
+      events_count INTEGER NOT NULL DEFAULT 0,
       purchase_costs REAL NOT NULL,
       operating_costs REAL NOT NULL,
       incidents_count INTEGER NOT NULL DEFAULT 0,
@@ -306,6 +353,8 @@ export function initializeSchema(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_gallery_rooms_floor ON gallery_rooms(floor_id, position);
     CREATE INDEX IF NOT EXISTS idx_employees_save ON employees(save_id, status, role);
     CREATE INDEX IF NOT EXISTS idx_installations_save ON gallery_installations(save_id, player_property_id, active);
+    CREATE INDEX IF NOT EXISTS idx_placements_property ON artwork_placements(save_id, player_property_id, floor_id);
+    CREATE INDEX IF NOT EXISTS idx_events_save ON gallery_events(save_id, status, event_week);
     CREATE INDEX IF NOT EXISTS idx_artworks_save ON artworks(save_id, availability, category);
     CREATE INDEX IF NOT EXISTS idx_artworks_artist ON artworks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_artworks_owner ON artworks(save_id, owner);
@@ -331,9 +380,34 @@ export function initializeSchema(database: DatabaseSync): void {
     ['recovery_week', 'INTEGER'],
   ];
   artworkColumns.forEach(([name, definition]) => ensureColumn(database, 'artworks', name, definition));
+  const playerPropertyColumns: [string, string][] = [
+    ['open_days', "TEXT NOT NULL DEFAULT '1,2,3,4,5'"],
+    ['open_time', "TEXT NOT NULL DEFAULT '10:00'"],
+    ['close_time', "TEXT NOT NULL DEFAULT '18:00'"],
+    ['ticket_price', 'REAL NOT NULL DEFAULT 0'],
+  ];
+  playerPropertyColumns.forEach(([name, definition]) => ensureColumn(database, 'player_properties', name, definition));
+  const installationColumns: [string, string][] = [
+    ['floor_id', 'TEXT'], ['room_id', 'TEXT'],
+    ['x', 'REAL NOT NULL DEFAULT 0'], ['z', 'REAL NOT NULL DEFAULT 0'],
+    ['width', 'REAL NOT NULL DEFAULT 0'], ['depth', 'REAL NOT NULL DEFAULT 0'], ['height', 'REAL NOT NULL DEFAULT 0'],
+  ];
+  installationColumns.forEach(([name, definition]) => ensureColumn(database, 'gallery_installations', name, definition));
+  database.exec('CREATE INDEX IF NOT EXISTS idx_installations_room ON gallery_installations(room_id, active)');
+  database.exec(`
+    CREATE TRIGGER IF NOT EXISTS artwork_placement_visibility AFTER UPDATE OF owner, availability, condition_status ON artworks
+    WHEN NEW.owner <> 'player' OR NEW.availability <> 'gallery' OR NEW.condition_status NOT IN ('ok', 'damaged')
+    BEGIN
+      DELETE FROM artwork_placements WHERE artwork_id = NEW.id;
+    END
+  `);
   database.exec('CREATE INDEX IF NOT EXISTS idx_artworks_condition ON artworks(save_id, owner, condition_status)');
   (['source_url', 'license', 'external_id'] as const).forEach((name) => ensureColumn(database, 'artists', name, 'TEXT'));
   ensureColumn(database, 'weekly_reports', 'services_revenue', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn(database, 'weekly_reports', 'ticket_revenue', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn(database, 'weekly_reports', 'events_revenue', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn(database, 'weekly_reports', 'visitors_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(database, 'weekly_reports', 'events_count', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(database, 'weekly_reports', 'incidents_count', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(database, 'weekly_reports', 'restorations_count', 'INTEGER NOT NULL DEFAULT 0');
 }

@@ -2,7 +2,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { GalleryFloor, GalleryPlan, GalleryRoom, GalleryRoomType, PlayerProperty } from '../shared/types.js';
 import { createRandom, pick } from '../shared/rng.js';
 import type { Row } from './db.js';
-import { mapProperty } from './mappers.js';
+import { mapArtwork, mapProperty } from './mappers.js';
+import { getInstallations, scheduleFromRow } from './operations.js';
+import { effectiveRoomCapacity, ensureArtworkPlacements } from './spatial.js';
 
 const ROOM_TYPES: GalleryRoomType[] = ['exhibition', 'exhibition', 'vip', 'office', 'storage', 'restoration', 'archive', 'events', 'media', 'meeting'];
 const ROOM_NAMES: Record<GalleryRoomType, string> = {
@@ -36,6 +38,7 @@ function playerPropertyFromRow(row: Row): PlayerProperty {
     acquiredWeek: Number(row.acquired_week),
     paidAmount: Number(row.paid_amount),
     monthlyObligation: Number(row.monthly_obligation),
+    ...scheduleFromRow(row),
     property: mapProperty(row),
   };
 }
@@ -43,7 +46,7 @@ function playerPropertyFromRow(row: Row): PlayerProperty {
 function getPlayerProperty(database: DatabaseSync, saveId: string, playerPropertyId: string): { playerProperty: PlayerProperty; seed: string } | null {
   const row = database.prepare(`
     SELECT pp.id AS player_property_id, pp.property_id, pp.tenure, pp.acquired_week,
-      pp.paid_amount, pp.monthly_obligation, p.*, s.seed
+      pp.paid_amount, pp.monthly_obligation, pp.open_days, pp.open_time, pp.close_time, pp.ticket_price, p.*, s.seed
     FROM player_properties pp
     JOIN properties p ON p.id = pp.property_id
     JOIN saves s ON s.id = pp.save_id
@@ -162,6 +165,8 @@ export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPro
   const record = getPlayerProperty(database, saveId, playerPropertyId);
   if (!record) return null;
   ensurePropertyPlan(database, saveId, playerPropertyId);
+  const save = database.prepare('SELECT week FROM saves WHERE id = ?').get(saveId) as Row;
+  ensureArtworkPlacements(database, saveId, playerPropertyId, Number(save.week));
   const floorRows = database.prepare(`
     SELECT * FROM gallery_floors WHERE save_id = ? AND player_property_id = ? ORDER BY level
   `).all(saveId, playerPropertyId) as Row[];
@@ -179,7 +184,7 @@ export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPro
       height: Number(room.height),
       wallColor: String(room.wall_color),
       floorColor: String(room.floor_color),
-      exhibitionCapacity: Number(room.exhibition_capacity),
+      exhibitionCapacity: effectiveRoomCapacity(database, room),
       position: Number(room.position),
     }));
     return {
@@ -194,5 +199,19 @@ export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPro
     };
   });
   const refreshed = getPlayerProperty(database, saveId, playerPropertyId);
-  return { playerProperty: refreshed?.playerProperty ?? record.playerProperty, floors };
+  const placementRows = database.prepare(`
+    SELECT ap.floor_id, ap.room_id, ap.slot, a.*, ar.name AS artist_name, ar.is_fictional AS artist_fictional
+    FROM artwork_placements ap
+    JOIN artworks a ON a.id = ap.artwork_id
+    JOIN artists ar ON ar.id = a.artist_id
+    WHERE ap.save_id = ? AND ap.player_property_id = ? ORDER BY ap.floor_id, ap.room_id, ap.slot
+  `).all(saveId, playerPropertyId) as Row[];
+  const placements = placementRows.flatMap((row) => {
+    const floor = floors.find((item) => item.id === String(row.floor_id));
+    const room = floor?.rooms.find((item) => item.id === String(row.room_id));
+    return floor && room ? [{ floor, room, slot: Number(row.slot), artwork: mapArtwork(row) }] : [];
+  });
+  const installations = getInstallations(database, saveId).installed
+    .filter((installation) => installation.playerPropertyId === playerPropertyId);
+  return { playerProperty: refreshed?.playerProperty ?? record.playerProperty, floors, placements, installations };
 }

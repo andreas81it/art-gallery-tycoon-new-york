@@ -1,5 +1,5 @@
 import { Layers3 } from 'lucide-react';
-import type { ArtworkPlacement, GalleryFloor, GalleryPlan, GalleryRoomType } from '../../shared/types';
+import type { ArtworkPlacement, GalleryFloor, GalleryInstallation, GalleryPlan, GalleryRoomType } from '../../shared/types';
 import { cx } from '../lib/format';
 import { placementPosition, type FloorSelection } from '../lib/gallery-placement';
 
@@ -8,7 +8,7 @@ const SHORT_NAMES: Record<GalleryRoomType, string> = {
   restoration: 'Restauro', archive: 'Archivio', events: 'Eventi', media: 'Media', meeting: 'Riunioni',
 };
 
-export function FloorPlanSvg({ floor, placements }: { floor: GalleryFloor; placements: ArtworkPlacement[] }) {
+export function FloorPlanSvg({ floor, placements, installations }: { floor: GalleryFloor; placements: ArtworkPlacement[]; installations: GalleryInstallation[] }) {
   const padding = 0.8;
   const minX = -floor.width / 2 - padding;
   const minZ = -floor.depth / 2 - padding;
@@ -25,6 +25,11 @@ export function FloorPlanSvg({ floor, placements }: { floor: GalleryFloor; place
             <text x={room.x} y={room.z + 0.35} textAnchor="middle" className="floor-plan-room-meta">{(room.width * room.depth).toFixed(1)} m²</text>
           </g>
         );
+      })}
+      {installations.filter((installation) => installation.floorLevel === floor.level && installation.roomId).map((installation) => {
+        const room = floor.rooms.find((item) => item.id === installation.roomId);
+        if (!room) return null;
+        return <rect key={installation.id} x={room.x + installation.x - installation.width / 2} y={room.z + installation.z - installation.depth / 2} width={installation.width} height={installation.depth} className={cx('floor-plan-installation', !installation.active && 'inactive')}><title>{installation.name} · {installation.width} × {installation.depth} m · −{installation.capacityCost} slot</title></rect>;
       })}
       {placements.filter((placement) => placement.floor.id === floor.id).map((placement) => {
         const point = placementPosition(placement);
@@ -52,7 +57,7 @@ export function FloorPlanPanel({ plan, placements, selectedFloor, onSelect }: {
         {visibleFloors.map((floor) => (
           <button type="button" className="floor-plan-card" key={floor.id} onClick={() => onSelect(floor.level)} aria-label={`Isola ${floor.name}`}>
             <span className="floor-plan-card-header"><strong>{floor.name}</strong><span>{floor.rooms.length} {floor.rooms.length === 1 ? 'sala' : 'sale'} · {floor.width} × {floor.depth} m</span></span>
-            <FloorPlanSvg floor={floor} placements={placements} />
+            <FloorPlanSvg floor={floor} placements={placements} installations={plan.installations} />
             <span className="floor-plan-caption">{floor.rooms.map((room) => room.name).join(' · ')}</span>
           </button>
         ))}

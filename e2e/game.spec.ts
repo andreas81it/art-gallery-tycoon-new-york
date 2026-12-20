@@ -46,7 +46,7 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
   const expectedPropertyName = await page.locator('.property-list-card h4').first().textContent();
   await firstMarker.click();
   await expect(page.locator('.property-detail-hero h2')).toHaveText(expectedPropertyName ?? '');
-  const multiFloorCard = page.locator('.property-list-card[data-floors="2"]').first();
+  const multiFloorCard = page.locator('.property-list-card[data-floors="2"][data-rooms="5"]').first();
   await expect(multiFloorCard).toBeVisible();
   const expectedRoomCount = Math.max(2, Number(await multiFloorCard.getAttribute('data-rooms')));
   await multiFloorCard.click();
@@ -64,6 +64,14 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
   await page.getByRole('button', { name: 'Conferma acquisto', exact: true }).click();
   await expect(page.locator('.artwork-owner')).toContainText('Nel tuo inventario');
   await page.locator('.artwork-detail-topbar').getByRole('button', { name: 'Chiudi' }).click();
+  const saveId = await page.evaluate(() => localStorage.getItem('agt-last-save') ?? '');
+  for (const category of ['Fotografia', 'Scultura']) {
+    const response = await page.request.get(`/api/saves/${saveId}/artworks?category=${category}&owner=market&pageSize=1`);
+    const data = await response.json();
+    expect(data.items.length).toBe(1);
+    const bought = await page.request.post(`/api/saves/${saveId}/artworks/${data.items[0].id}/buy`);
+    expect(bought.status()).toBe(200);
+  }
 
   await page.getByRole('button', { name: '+1 settimana', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Report · settimana 1/ })).toBeVisible();
@@ -84,6 +92,11 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
   await page.locator('.floor-tab[data-floor="all"]').click();
   await expect(page.locator('.floor-plan-card')).toHaveCount(2);
   await expect(page.locator('.gallery-inventory')).toContainText(artworkTitle ?? '');
+  const firstMove = page.locator('.gallery-artwork-item').first();
+  await firstMove.locator('select').selectOption('1');
+  await firstMove.getByRole('button', { name: 'Sposta', exact: true }).click();
+  await expect(firstMove).toContainText('Piano 1');
+  await expect(page.locator('.gallery-texture-error')).toHaveCount(0);
   await page.waitForTimeout(1200);
   await page.screenshot({ path: 'test-results/gallery-3d.png', fullPage: true });
 
@@ -105,6 +118,40 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
   await page.getByRole('combobox', { name: 'Mostra', exact: true }).selectOption('all');
   await expect(page.locator('.conservation-list')).toContainText(artworkTitle ?? '');
   await page.screenshot({ path: 'test-results/operations.png', fullPage: true });
+
+  await page.locator('.sidebar-nav').getByRole('button', { name: 'La mia galleria 3D', exact: true }).click();
+  await expect(page.locator('.gallery-installation-list')).toContainText('Caffè letterario');
+  await expect(page.locator('.gallery-installation-list')).toContainText('Antifurto e controllo accessi');
+  await expect(page.locator('.floor-plan-installation')).toHaveCount(2);
+  await expect(page.locator('.gallery-texture-error')).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: 'test-results/gallery-installations-v5.png', fullPage: true });
+
+  await page.locator('.sidebar-nav').getByRole('button', { name: 'Eventi & orari', exact: true }).click();
+  await expect(page.locator('.schedule-panel')).toBeVisible();
+  await page.locator('.schedule-form input[type="time"]').first().fill('10:00');
+  await page.locator('.schedule-form input[type="time"]').nth(1).fill('12:00');
+  await page.locator('.schedule-form input[type="number"]').fill('25');
+  await page.getByRole('button', { name: 'Salva programmazione', exact: true }).click();
+  await expect(page.locator('.toast')).toContainText('Orari, giorni e biglietto aggiornati');
+  const wineField = page.locator('.catering-grid fieldset').filter({ hasText: 'Vino' }).first();
+  await wineField.getByRole('combobox', { name: 'Selezione', exact: true }).selectOption('entrambi');
+  await wineField.getByRole('combobox', { name: 'Rosso', exact: true }).selectOption('nebbiolo');
+  await wineField.getByRole('combobox', { name: 'Qualità', exact: true }).selectOption('grand-cru');
+  const champagneField = page.locator('.catering-grid fieldset').filter({ hasText: 'Champagne' }).first();
+  await champagneField.getByRole('combobox', { name: 'Tipologia', exact: true }).selectOption('blanc');
+  await champagneField.getByRole('combobox', { name: 'Qualità', exact: true }).selectOption('grand-cru');
+  await page.getByLabel('Titolo', { exact: true }).fill('Serata dei collezionisti');
+  await expect(page.locator('.quote-total')).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: /Programma e addebita/ }).click();
+  await expect(page.locator('.event-list')).toContainText('Serata dei collezionisti');
+  await expect(page.locator('.event-list')).toContainText('Programmato');
+  await page.getByRole('button', { name: '+1 settimana', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Report · settimana 2/ })).toBeVisible();
+  await expect(page.locator('.report-incident-summary')).toContainText('Eventi: 1');
+  await page.getByRole('button', { name: 'Continua a giocare' }).click();
+  await expect(page.locator('.event-list')).toContainText('Completato');
+  await page.screenshot({ path: 'test-results/events-v5.png', fullPage: true });
 
   await page.locator('.sidebar-nav').getByRole('button', { name: 'Catalogo & artisti', exact: true }).click();
   await expect(page.locator('.catalog-page .artwork-card').first()).toBeVisible();

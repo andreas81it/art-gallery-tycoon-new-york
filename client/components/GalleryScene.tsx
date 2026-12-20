@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Box, Focus, Rotate3D } from 'lucide-react';
-import type { Artwork, ArtworkPlacement, GalleryPlan, GalleryRoom } from '../../shared/types';
+import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, GalleryRoom } from '../../shared/types';
 import { api } from '../lib/api';
 import { placementPosition, type FloorSelection } from '../lib/gallery-placement';
 
@@ -93,6 +93,28 @@ function addFurniture(roomGroup: THREE.Group, room: GalleryRoom): void {
   }
 }
 
+function addInstallation(roomGroup: THREE.Group, installation: GalleryInstallation): void {
+  const colors: Record<GalleryInstallation['kind'], string> = {
+    area: '#8a6f4d', security: '#3f5654', conservation: '#657b70', lighting: '#c7ae73', media: '#34495a', service: '#8a6f4d',
+  };
+  const options: THREE.MeshStandardMaterialParameters = installation.active ? {} : { transparent: true, opacity: 0.38 };
+  const color = colors[installation.kind];
+  if (installation.kind === 'area') {
+    addBox(roomGroup, installation.width, 0.18, installation.depth, '#b7a58a', installation.x, 0.09, installation.z, options);
+    addBox(roomGroup, installation.width * 0.72, 0.82, installation.depth * 0.42, color, installation.x, 0.53, installation.z, options);
+    addCylinder(roomGroup, Math.min(0.38, installation.depth * 0.18), 0.72, '#d0c3ac', installation.x - installation.width * 0.28, 0.36, installation.z + installation.depth * 0.28);
+    addCylinder(roomGroup, Math.min(0.38, installation.depth * 0.18), 0.72, '#d0c3ac', installation.x + installation.width * 0.28, 0.36, installation.z + installation.depth * 0.28);
+  } else if (installation.kind === 'media' || installation.kind === 'lighting') {
+    addBox(roomGroup, installation.width, installation.height, installation.depth, color, installation.x, installation.height / 2, installation.z, { ...options, emissive: color, emissiveIntensity: 0.35 });
+  } else {
+    addBox(roomGroup, installation.width, installation.height, installation.depth, color, installation.x, installation.height / 2, installation.z, options);
+  }
+  const label = makeLabel(installation.name, `−${installation.capacityCost} slot`);
+  label.position.set(installation.x, installation.height + 0.28, installation.z);
+  label.scale.set(1.8, 0.45, 1);
+  roomGroup.add(label);
+}
+
 function createSculpture(artwork: Artwork): THREE.Group {
   const group = new THREE.Group();
   const color = new THREE.Color().setHSL((artwork.imageSeed % 100) / 100, 0.3, 0.38).getStyle();
@@ -128,17 +150,19 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
   const container = useRef<HTMLDivElement>(null);
   const setView = useRef<(mode: 'perspective' | 'top') => void>(() => undefined);
   const [error, setError] = useState('');
+  const [textureError, setTextureError] = useState('');
   const property = plan.playerProperty.property;
 
   useEffect(() => {
     const element = container.current;
     if (!element) return;
     setError('');
+    setTextureError('');
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: quality !== 'low', powerPreference: quality === 'low' ? 'low-power' : 'high-performance' });
     } catch {
-      setError('WebGL non è disponibile in questo browser. La planimetria 2D resta volledigmente utilizzabile.');
+      setError('WebGL non è disponibile in questo browser. La planimetria 2D resta pienamente utilizzabile.');
       return;
     }
 
@@ -176,6 +200,17 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     const floorRise = maxHeight + 1.5;
     const roomGroups = new Map<string, THREE.Group>();
     const textureLoader = new THREE.TextureLoader();
+    const loadTexture = (artwork: Artwork, material: THREE.MeshStandardMaterial) => {
+      textureLoader.load(api.artworkAsset(saveId, artwork), (texture) => {
+        if (disposed) { texture.dispose(); return; }
+        texture.colorSpace = THREE.SRGBColorSpace;
+        material.map = texture;
+        material.color.set('#ffffff');
+        material.needsUpdate = true;
+      }, undefined, () => {
+        if (!disposed) setTextureError(`Immagine non caricata: ${artwork.title}. Controlla l’asset museale o procedurale.`);
+      });
+    };
 
     visibleFloors.forEach((floor) => {
       const baseY = selectedFloor === 'all' ? floor.level * floorRise : 0;
@@ -201,6 +236,9 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         addBox(roomGroup, segment, wallHeight, 0.12, wall, room.width / 2 - segment / 2, wallHeight / 2, room.depth / 2);
         addBox(roomGroup, doorWidth, 0.22, 0.12, wall, 0, wallHeight - 0.11, room.depth / 2);
         addFurniture(roomGroup, room);
+        plan.installations
+          .filter((installation) => installation.floorLevel === floor.level && installation.roomId === room.id)
+          .forEach((installation) => addInstallation(roomGroup, installation));
         const label = makeLabel(room.name, `${(room.width * room.depth).toFixed(1)} m²`);
         label.position.set(0, wallHeight + 0.42, 0);
         roomGroup.add(label);
@@ -229,9 +267,21 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       const localX = point.x - room.x;
       if (artwork.category === 'Scultura') {
         addCylinder(roomGroup, 0.38, 0.75, '#d8d2c5', localX, 0.38, 0.25);
-        const sculpture = createSculpture(artwork);
-        sculpture.position.set(localX, 0, 0.25);
-        roomGroup.add(sculpture);
+        if (artwork.imageMode === 'museum') {
+          const material = standard('#f4f0e7', { side: THREE.DoubleSide, roughness: 0.85 });
+          const picture = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 1.25), material);
+          picture.position.set(localX, 1.42, 0.25);
+          roomGroup.add(picture);
+          loadTexture(artwork, material);
+          const plaque = makeLabel(artwork.title, artwork.artistName);
+          plaque.position.set(localX, 2.18, 0.25);
+          plaque.scale.set(1.5, 0.38, 1);
+          roomGroup.add(plaque);
+        } else {
+          const sculpture = createSculpture(artwork);
+          sculpture.position.set(localX, 0, 0.25);
+          roomGroup.add(sculpture);
+        }
         return;
       }
       const frameWidth = Math.min(1.25, room.width * 0.32);
@@ -241,12 +291,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameWidth, 0.96), material);
       picture.position.set(localX, 0.72, frameZ + 0.05);
       roomGroup.add(picture);
-      textureLoader.load(api.artworkImage(saveId, artwork.id), (texture) => {
-        if (disposed) { texture.dispose(); return; }
-        texture.colorSpace = THREE.SRGBColorSpace;
-        material.map = texture;
-        material.needsUpdate = true;
-      });
+      loadTexture(artwork, material);
     });
 
     const maxWidth = Math.max(...visibleFloors.map((floor) => floor.width)) + 4;
@@ -304,6 +349,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     <div className="gallery-scene">
       <div ref={container} className="gallery-canvas" />
       {error && <div className="gallery-error">{error}</div>}
+      {textureError && <div className="gallery-texture-error" role="alert">{textureError}</div>}
       {!error && <><div className="scene-label"><Box size={16} /><span>{property.name}<small>{selectedFloor === 'all' ? `${plan.floors.length} piani · vista esplosa` : plan.floors.find((floor) => floor.level === selectedFloor)?.name} · pareti cutaway</small></span></div><div className="scene-controls"><button className="button" onClick={() => setView.current('perspective')}><Rotate3D size={16} /> Prospettiva</button><button className="button" onClick={() => setView.current('top')}><Focus size={16} /> Pianta</button></div><div className="scene-help">Trascina per ruotare · scroll per zoom · tasto destro per pan</div></>}
     </div>
   );

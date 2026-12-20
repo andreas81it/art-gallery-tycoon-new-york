@@ -2,12 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Artwork, Auction, DashboardData, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
+import type { Artwork, Auction, DashboardData, EventQuote, GalleryEvent, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
 import { createDatabase, type Row } from '../server/db';
 import { createApp } from '../server/index';
 import { advanceSimulation } from '../server/simulation';
 import { gameInput } from './helpers';
 import { createRandom } from '../shared/rng';
+import { defaultEventConfiguration } from '../shared/event-catalog';
 
 let database: DatabaseSync;
 let server: Server;
@@ -253,7 +254,7 @@ describe('game API', () => {
     const cafe = catalog.data.catalog.find((item) => item.key === 'cafe')!;
     let cash = hired.data.dashboard.metrics.cash;
     for (const definition of [alarm, cafe]) {
-      const installed = await request<{ installations: InstallationResponse; dashboard: DashboardData }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: definition.key });
+      const installed = await request<{ installations: InstallationResponse; dashboard: DashboardData }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: definition.key, floorLevel: 0 });
       expect(installed.status).toBe(200);
       cash -= definition.cost;
       expect(installed.data.dashboard.metrics.cash).toBeCloseTo(cash, 2);
@@ -318,6 +319,100 @@ describe('game API', () => {
     expect(completed.data.artwork.conditionStatus).toBe('ok');
     expect(completed.data.artwork.condition).toBe(72);
     expect(completed.data.artwork.availability).toBe('gallery');
+  });
+
+  it('persists artwork floor assignments and charges installation footprints against capacity', async () => {
+    const save = await newSave('spatial-flow');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=2`)).data.items;
+    for (const artwork of market) await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    const initial = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(initial.data.placements).toHaveLength(2);
+    const moved = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[0].id}`, 'PUT', { floorLevel: 1 });
+    expect(moved.status).toBe(200);
+    expect(moved.data.placements.find((placement) => placement.artwork.id === market[0].id)?.floor.level).toBe(1);
+    const reopened = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(reopened.data.placements.find((placement) => placement.artwork.id === market[0].id)?.floor.level).toBe(1);
+
+    const installed = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'cafe', floorLevel: 0 });
+    expect(installed.status).toBe(200);
+    const cafe = installed.data.installations.installed[0];
+    expect(cafe.floorLevel).toBe(0);
+    expect(cafe.roomId).not.toBeNull();
+    expect(cafe.capacityCost).toBe(2);
+    const withCafe = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    const room = withCafe.data.floors.flatMap((floor) => floor.rooms).find((item) => item.id === cafe.roomId)!;
+    const rawRoom = database.prepare('SELECT exhibition_capacity FROM gallery_rooms WHERE id = ?').get(cafe.roomId) as Row;
+    expect(room.exhibitionCapacity).toBe(Math.max(0, Number(rawRoom.exhibition_capacity) - 2));
+    expect(withCafe.data.installations).toHaveLength(1);
+
+    database.prepare('UPDATE gallery_rooms SET exhibition_capacity = 0 WHERE floor_id = (SELECT id FROM gallery_floors WHERE player_property_id = ? AND level = 1)').run(playerPropertyId);
+    const full = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[1].id}`, 'PUT', { floorLevel: 1 });
+    expect(full.status).toBe(409);
+    await request(`/api/saves/${save.id}/artworks/${market[0].id}/list`, 'POST', { askingPrice: market[0].currentValue });
+    const placement = database.prepare('SELECT COUNT(*) AS count FROM artwork_placements WHERE artwork_id = ?').get(market[0].id) as Row;
+    expect(Number(placement.count)).toBe(0);
+  });
+
+  it('updates opening schedule, staffing costs, visitors and ticket revenue', async () => {
+    const save = await newSave('schedule-flow');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data[0];
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const staff = await request<StaffResponse>(`/api/saves/${save.id}/staff`);
+    const candidate = staff.data.candidates.find((employee) => employee.role === 'Sales Manager')!;
+    await request(`/api/saves/${save.id}/staff/${candidate.id}/hire`, 'POST');
+    const invalid = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/schedule`, 'PATCH', { openDays: [], openTime: '10:00', closeTime: '18:00', ticketPrice: 20 });
+    expect(invalid.status).toBe(400);
+    const scheduled = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/schedule`, 'PATCH', { openDays: [1, 3, 5], openTime: '10:00', closeTime: '12:00', ticketPrice: 25 });
+    expect(scheduled.status).toBe(200);
+    expect(scheduled.data.playerProperty.openDays).toEqual([1, 3, 5]);
+    expect(scheduled.data.playerProperty.ticketPrice).toBe(25);
+    const before = await request<DashboardData>(`/api/saves/${save.id}`);
+    const staffingMultiplier = 0.55 + 0.45 * 6 / 40;
+    const expectedMonthly = property.monthlyRent + property.monthlyCost * 0.25 + candidate.salary * staffingMultiplier;
+    expect(before.data.metrics.monthlyObligations).toBeCloseTo(expectedMonthly, 2);
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 4 });
+    expect(simulation.status).toBe(200);
+    expect(simulation.data.reports[0].visitorsCount).toBeGreaterThan(0);
+    expect(simulation.data.reports[0].ticketRevenue).toBeCloseTo(simulation.data.reports[0].visitorsCount * 25, 2);
+    expect(simulation.data.reports[0].servicesRevenue).toBeCloseTo(simulation.data.reports[0].ticketRevenue, 2);
+    expect(Math.abs(simulation.data.reports[3].operatingCosts - expectedMonthly)).toBeLessThanOrEqual(0.02);
+  });
+
+  it('quotes catering choices and completes a scheduled event with real effects', async () => {
+    const save = await newSave('event-flow');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const configuration = {
+      ...defaultEventConfiguration(0), title: 'Collettiva d’inverno', eventWeek: 1, floorLevel: 1, ticketPrice: 30,
+      foodType: 'dinner', foodQuality: 'gourmet', wineType: 'entrambi', whiteWine: 'chardonnay', redWine: 'nebbiolo', wineQuality: 'grand-cru',
+      cocktailType: 'signature', cocktailQuality: 'alta', champagneType: 'blanc', champagneQuality: 'grand-cru', softDrinkType: 'bio', softDrinkQuality: 'alta',
+    };
+    const quoted = await request<EventQuote>(`/api/saves/${save.id}/events/quote`, 'POST', { playerPropertyId, configuration });
+    expect(quoted.status).toBe(200);
+    expect(quoted.data.totalCost).toBeGreaterThan(quoted.data.baseCost);
+    expect(quoted.data.beverageCost).toBeGreaterThan(0);
+    expect(quoted.data.expectedVisitors).toBeGreaterThan(0);
+    const lowerQuality = await request<EventQuote>(`/api/saves/${save.id}/events/quote`, 'POST', { playerPropertyId, configuration: { ...configuration, wineQuality: 'base', champagneType: 'none' } });
+    expect(lowerQuality.data.totalCost).toBeLessThan(quoted.data.totalCost);
+    expect(lowerQuality.data.qualityScore).toBeLessThan(quoted.data.qualityScore);
+    const created = await request<{ event: GalleryEvent; dashboard: DashboardData }>(`/api/saves/${save.id}/events`, 'POST', { playerPropertyId, configuration });
+    expect(created.status).toBe(201);
+    expect(created.data.event.status).toBe('planned');
+    expect(created.data.dashboard.metrics.cash).toBeCloseTo(acquired.data.metrics.cash - quoted.data.totalCost, 2);
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 1 });
+    expect(simulation.data.reports[0].eventsCount).toBe(1);
+    expect(simulation.data.reports[0].eventsRevenue).toBeGreaterThan(0);
+    expect(simulation.data.reports[0].servicesRevenue).toBeCloseTo(simulation.data.reports[0].eventsRevenue, 2);
+    expect(simulation.data.dashboard.reputation.commercial).toBeGreaterThan(40);
+    const events = await request<GalleryEvent[]>(`/api/saves/${save.id}/events`);
+    expect(events.data[0].status).toBe('completed');
+    expect(events.data[0].actualVisitors).toBeGreaterThan(0);
+    expect(events.data[0].revenue).toBeCloseTo(simulation.data.reports[0].eventsRevenue, 2);
   });
 
   it('excludes stolen art from net worth and supports failed and successful recovery attempts', async () => {
