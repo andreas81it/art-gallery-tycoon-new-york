@@ -3,7 +3,12 @@ import type {
   Artist,
   Auction,
   DashboardData,
+  Employee,
+  GalleryInstallation,
   GalleryPlan,
+  InstallationDefinition,
+  InstallationResponse,
+  StaffResponse,
   NewGameInput,
   NewsEvent,
   Paginated,
@@ -19,6 +24,35 @@ export interface ArtworkDetail {
   artist: Artist;
   valuations: ValuationPoint[];
 }
+
+export interface ConservationData {
+  artworks: Artwork[];
+  securityScore: number;
+  restorationDiscount: number;
+}
+
+export interface StaffMutation {
+  staff: StaffResponse;
+  dashboard: DashboardData;
+}
+
+export interface InstallationMutation {
+  installations: InstallationResponse;
+  dashboard: DashboardData;
+}
+
+export interface ConservationMutation {
+  artwork: Artwork;
+  dashboard: DashboardData;
+}
+
+export interface RecoveryMutation extends ConservationMutation {
+  recovered: boolean;
+  cost: number;
+  chance: number;
+}
+
+export type { Employee, GalleryInstallation, InstallationDefinition };
 
 async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   const response = await fetch(path, {
@@ -58,10 +92,19 @@ export const api = {
   artists: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artist>>(`/api/saves/${saveId}/artists${query(parameters)}`),
   auctions: (saveId: string, status = 'active') => request<Auction[]>(`/api/saves/${saveId}/auctions${query({ status })}`),
   bid: (saveId: string, auctionId: string, amount: number) => request<{ auction: Auction; outbid: boolean }>(`/api/saves/${saveId}/auctions/${auctionId}/bid`, { method: 'POST', body: { amount } }),
+  staff: (saveId: string) => request<StaffResponse>(`/api/saves/${saveId}/staff`),
+  hireEmployee: (saveId: string, employeeId: string) => request<StaffMutation>(`/api/saves/${saveId}/staff/${employeeId}/hire`, { method: 'POST' }),
+  dismissEmployee: (saveId: string, employeeId: string) => request<StaffMutation>(`/api/saves/${saveId}/staff/${employeeId}/dismiss`, { method: 'POST' }),
+  installations: (saveId: string) => request<InstallationResponse>(`/api/saves/${saveId}/installations`),
+  install: (saveId: string, playerPropertyId: string, catalogKey: string) => request<InstallationMutation>(`/api/saves/${saveId}/installations`, { method: 'POST', body: { playerPropertyId, catalogKey } }),
+  setInstallationActive: (saveId: string, installationId: string, active: boolean) => request<InstallationMutation>(`/api/saves/${saveId}/installations/${installationId}`, { method: 'PATCH', body: { active } }),
+  conservation: (saveId: string) => request<ConservationData>(`/api/saves/${saveId}/conservation`),
+  restoreArtwork: (saveId: string, artworkId: string) => request<ConservationMutation>(`/api/saves/${saveId}/artworks/${artworkId}/restore`, { method: 'POST' }),
+  recoverArtwork: (saveId: string, artworkId: string) => request<RecoveryMutation>(`/api/saves/${saveId}/artworks/${artworkId}/recover`, { method: 'POST' }),
   simulate: (saveId: string, weeks: number) => request<SimulationResult>(`/api/saves/${saveId}/simulate`, { method: 'POST', body: { weeks } }),
   transactions: (saveId: string, page: number) => request<Paginated<Transaction>>(`/api/saves/${saveId}/transactions${query({ page, pageSize: 24 })}`),
   news: (saveId: string, page: number) => request<Paginated<NewsEvent>>(`/api/saves/${saveId}/news${query({ page, pageSize: 24 })}`),
-  artworkImage: (saveId: string, artworkId: string) => `/api/saves/${saveId}/artworks/${artworkId}/image.svg`,
+  artworkImage: (saveId: string, artworkId: string) => `/api/saves/${saveId}/artworks/${artworkId}/image`,
   downloadBackup: async (saveId: string) => {
     const response = await fetch(`/api/saves/${saveId}/backup`);
     if (!response.ok) throw new Error('Backup non riuscito');

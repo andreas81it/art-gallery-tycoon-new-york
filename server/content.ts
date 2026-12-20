@@ -5,6 +5,7 @@ export const CATEGORIES = [
   { name: 'Arte digitale', techniques: ['Generative art', 'Video art', 'Installazione interattiva', 'Digital painting'], materials: ['LED e software-generative', 'Video e supporto digitale', 'Proiezione e sensori'] },
   { name: 'Grafica', techniques: ['Serigrafia', 'Litografia', 'Acquaforte', 'Xilografia'], materials: ['Inchiostri su carta', 'Carta da incisione', 'Matrice e inchiostro'] },
   { name: 'Arte concettuale', techniques: ['Assemblage', 'Installazione', 'Performance documentata', 'Arte relazionale'], materials: ['Oggetti recuperati e legno', 'Materiali misti', 'Documentazione e archivio'] },
+  { name: 'Design e arti applicate', techniques: ['Design da collezione', 'Ceramica artistica', 'Vetro artistico', 'Gioielleria d’autore', 'Arazzo contemporaneo'], materials: ['Legno e ottone', 'Gres e smalto', 'Vetro soffiato', 'Fibra tessile e lana'] },
 ] as const;
 
 export const THEMES = [

@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { migrateArtworkPresentations } from './artwork-presentation.js';
+import { migrateCatalogExtensions } from './catalog-migration.js';
 
 export type Row = Record<string, any>;
 
@@ -13,6 +14,7 @@ export function createDatabase(filename: string): DatabaseSync {
   database.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   initializeSchema(database);
   migrateArtworkPresentations(database);
+  migrateCatalogExtensions(database);
   return database;
 }
 
@@ -105,6 +107,37 @@ export function initializeSchema(database: DatabaseSync): void {
       position INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS employees (
+      id TEXT PRIMARY KEY,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      biography TEXT NOT NULL,
+      experience INTEGER NOT NULL,
+      skill REAL NOT NULL,
+      reliability REAL NOT NULL,
+      salary REAL NOT NULL,
+      hiring_cost REAL NOT NULL,
+      morale REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'candidate',
+      hired_week INTEGER,
+      created_week INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS gallery_installations (
+      id TEXT PRIMARY KEY,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      player_property_id TEXT NOT NULL REFERENCES player_properties(id) ON DELETE CASCADE,
+      catalog_key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      cost REAL NOT NULL,
+      monthly_cost REAL NOT NULL,
+      installed_week INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(save_id, player_property_id, catalog_key)
+    );
+
     CREATE TABLE IF NOT EXISTS artists (
       id TEXT PRIMARY KEY,
       save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
@@ -120,7 +153,10 @@ export function initializeSchema(database: DatabaseSync): void {
       quotation REAL NOT NULL,
       rarity REAL NOT NULL,
       productivity REAL NOT NULL,
-      is_fictional INTEGER NOT NULL DEFAULT 1
+      is_fictional INTEGER NOT NULL DEFAULT 1,
+      source_url TEXT,
+      license TEXT,
+      external_id TEXT
     );
 
     CREATE TABLE IF NOT EXISTS artworks (
@@ -150,7 +186,19 @@ export function initializeSchema(database: DatabaseSync): void {
       availability TEXT NOT NULL,
       image_seed INTEGER NOT NULL,
       image_scene TEXT NOT NULL DEFAULT '',
+      image_mode TEXT NOT NULL DEFAULT 'procedural',
+      asset_path TEXT,
+      source_url TEXT,
+      license TEXT,
+      external_id TEXT,
       presentation_version INTEGER NOT NULL DEFAULT 1,
+      date_label TEXT,
+      dimensions_label TEXT,
+      condition_status TEXT NOT NULL DEFAULT 'ok',
+      damage_notes TEXT NOT NULL DEFAULT '',
+      restoration_week INTEGER,
+      theft_week INTEGER,
+      recovery_week INTEGER,
       created_week INTEGER NOT NULL DEFAULT 0
     );
 
@@ -232,8 +280,11 @@ export function initializeSchema(database: DatabaseSync): void {
       starting_cash REAL NOT NULL,
       ending_cash REAL NOT NULL,
       sales_revenue REAL NOT NULL,
+      services_revenue REAL NOT NULL DEFAULT 0,
       purchase_costs REAL NOT NULL,
       operating_costs REAL NOT NULL,
+      incidents_count INTEGER NOT NULL DEFAULT 0,
+      restorations_count INTEGER NOT NULL DEFAULT 0,
       sales_count INTEGER NOT NULL,
       purchases_count INTEGER NOT NULL,
       average_market_change REAL NOT NULL,
@@ -253,6 +304,8 @@ export function initializeSchema(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_properties_save ON properties(save_id, status, neighborhood);
     CREATE INDEX IF NOT EXISTS idx_gallery_floors_property ON gallery_floors(player_property_id, level);
     CREATE INDEX IF NOT EXISTS idx_gallery_rooms_floor ON gallery_rooms(floor_id, position);
+    CREATE INDEX IF NOT EXISTS idx_employees_save ON employees(save_id, status, role);
+    CREATE INDEX IF NOT EXISTS idx_installations_save ON gallery_installations(save_id, player_property_id, active);
     CREATE INDEX IF NOT EXISTS idx_artworks_save ON artworks(save_id, availability, category);
     CREATE INDEX IF NOT EXISTS idx_artworks_artist ON artworks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_artworks_owner ON artworks(save_id, owner);
@@ -261,12 +314,34 @@ export function initializeSchema(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_news_save ON news(save_id, week DESC);
     CREATE INDEX IF NOT EXISTS idx_auctions_save ON auctions(save_id, status, ends_week);
   `);
-  const artworkColumns = database.prepare('PRAGMA table_info(artworks)').all() as Row[];
-  if (!artworkColumns.some((column) => column.name === 'image_scene')) {
-    database.exec("ALTER TABLE artworks ADD COLUMN image_scene TEXT NOT NULL DEFAULT ''");
-  }
-  if (!artworkColumns.some((column) => column.name === 'presentation_version')) {
-    database.exec('ALTER TABLE artworks ADD COLUMN presentation_version INTEGER NOT NULL DEFAULT 1');
+  const artworkColumns: [string, string][] = [
+    ['image_scene', "TEXT NOT NULL DEFAULT ''"],
+    ['presentation_version', 'INTEGER NOT NULL DEFAULT 1'],
+    ['image_mode', "TEXT NOT NULL DEFAULT 'procedural'"],
+    ['asset_path', 'TEXT'],
+    ['source_url', 'TEXT'],
+    ['license', 'TEXT'],
+    ['external_id', 'TEXT'],
+    ['date_label', 'TEXT'],
+    ['dimensions_label', 'TEXT'],
+    ['condition_status', "TEXT NOT NULL DEFAULT 'ok'"],
+    ['damage_notes', "TEXT NOT NULL DEFAULT ''"],
+    ['restoration_week', 'INTEGER'],
+    ['theft_week', 'INTEGER'],
+    ['recovery_week', 'INTEGER'],
+  ];
+  artworkColumns.forEach(([name, definition]) => ensureColumn(database, 'artworks', name, definition));
+  database.exec('CREATE INDEX IF NOT EXISTS idx_artworks_condition ON artworks(save_id, owner, condition_status)');
+  (['source_url', 'license', 'external_id'] as const).forEach((name) => ensureColumn(database, 'artists', name, 'TEXT'));
+  ensureColumn(database, 'weekly_reports', 'services_revenue', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn(database, 'weekly_reports', 'incidents_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(database, 'weekly_reports', 'restorations_count', 'INTEGER NOT NULL DEFAULT 0');
+}
+
+function ensureColumn(database: DatabaseSync, table: string, name: string, definition: string): void {
+  const columns = database.prepare(`PRAGMA table_info(${table})`).all() as Row[];
+  if (!columns.some((column) => column.name === name)) {
+    database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
   }
 }
 

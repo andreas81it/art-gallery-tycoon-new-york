@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Artwork, Auction, DashboardData, GalleryPlan, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, Transaction } from '../shared/types';
+import type { Artwork, Auction, DashboardData, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
 import { createDatabase, type Row } from '../server/db';
 import { createApp } from '../server/index';
 import { advanceSimulation } from '../server/simulation';
 import { gameInput } from './helpers';
+import { createRandom } from '../shared/rng';
 
 let database: DatabaseSync;
 let server: Server;
@@ -52,21 +53,27 @@ describe('game API', () => {
     const first = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=1&pageSize=24`);
     const second = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=2&pageSize=24`);
     expect(first.status).toBe(200);
-    expect(first.data.total).toBe(5000);
-    expect(first.data.totalPages).toBe(209);
+    expect(first.data.total).toBe(10240);
+    expect(first.data.totalPages).toBe(427);
     expect(first.data.items).toHaveLength(24);
     expect(first.data.items[0].id).not.toBe(second.data.items[0].id);
     const artists = await request<Paginated<unknown>>(`/api/saves/${save.id}/artists?pageSize=24`);
-    expect(artists.data.total).toBe(500);
+    expect(artists.data.total).toBeGreaterThanOrEqual(1200);
     const properties = await request<Property[]>(`/api/saves/${save.id}/properties`);
     expect(properties.data).toHaveLength(30);
     const auctions = await request<Auction[]>(`/api/saves/${save.id}/auctions`);
     expect(auctions.data).toHaveLength(24);
 
-    const firstImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${first.data.items[0].id}/image.svg`);
-    const secondImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${first.data.items[1].id}/image.svg`);
+    const firstImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${save.id}-artwork-0/image`);
+    const secondImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${save.id}-artwork-1/image.svg`);
     expect(firstImage.headers.get('content-type')).toContain('image/svg+xml');
     expect(await firstImage.text()).not.toBe(await secondImage.text());
+    const photograph = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?category=Fotografia&pageSize=1`)).data.items[0];
+    expect(photograph.imageMode).toBe('museum');
+    expect(photograph.artistFictional).toBe(false);
+    const museumImage = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${photograph.id}/image`);
+    expect(museumImage.headers.get('content-type')).toContain('image/jpeg');
+    expect((await museumImage.arrayBuffer()).byteLength).toBeGreaterThan(1000);
   });
 
   it('buys a property atomically and rejects a double acquisition', async () => {
@@ -225,6 +232,136 @@ describe('game API', () => {
     expect(Number(sale.amount)).toBeGreaterThan(0);
   });
 
+  it('hires specific roles and charges staff, installations and services in weekly reports', async () => {
+    const save = await newSave('operations-economics');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data[0];
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const candidates = await request<StaffResponse>(`/api/saves/${save.id}/staff`);
+    expect(candidates.status).toBe(200);
+    expect(candidates.data.candidates).toHaveLength(24);
+    expect(new Set(candidates.data.candidates.map((employee) => employee.role)).size).toBe(12);
+    const candidate = candidates.data.candidates.find((employee) => employee.role === 'Sales Manager')!;
+    const hired = await request<{ staff: StaffResponse; dashboard: DashboardData }>(`/api/saves/${save.id}/staff/${candidate.id}/hire`, 'POST');
+    expect(hired.status).toBe(200);
+    expect(hired.data.staff.employees).toHaveLength(1);
+    expect(hired.data.dashboard.metrics.staffCount).toBe(1);
+    expect(hired.data.dashboard.metrics.cash).toBeCloseTo(acquired.data.metrics.cash - candidate.hiringCost, 2);
+
+    const catalog = await request<InstallationResponse>(`/api/saves/${save.id}/installations`);
+    const alarm = catalog.data.catalog.find((item) => item.key === 'alarm')!;
+    const cafe = catalog.data.catalog.find((item) => item.key === 'cafe')!;
+    let cash = hired.data.dashboard.metrics.cash;
+    for (const definition of [alarm, cafe]) {
+      const installed = await request<{ installations: InstallationResponse; dashboard: DashboardData }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: definition.key });
+      expect(installed.status).toBe(200);
+      cash -= definition.cost;
+      expect(installed.data.dashboard.metrics.cash).toBeCloseTo(cash, 2);
+    }
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 4 });
+    expect(simulation.status).toBe(200);
+    const monthly = property.monthlyRent + property.monthlyCost + candidate.salary + alarm.monthlyCost + cafe.monthlyCost;
+    expect(simulation.data.reports[3].operatingCosts).toBeCloseTo(monthly, 2);
+    simulation.data.reports.forEach((report) => expect(report.servicesRevenue).toBeCloseTo(cafe.serviceWeekly, 2));
+    expect(simulation.data.dashboard.metrics.activeInstallations).toBe(2);
+    expect(simulation.data.dashboard.metrics.securityScore).toBeGreaterThan(0);
+    expect(simulation.data.dashboard.metrics.monthlyObligations).toBeCloseTo(monthly, 2);
+
+    const installedAlarm = simulation.data.dashboard.metrics.activeInstallations === 2
+      ? (await request<InstallationResponse>(`/api/saves/${save.id}/installations`)).data.installed.find((item) => item.key === 'alarm')!
+      : null;
+    expect(installedAlarm).not.toBeNull();
+    const toggled = await request<{ dashboard: DashboardData }>(`/api/saves/${save.id}/installations/${installedAlarm!.id}`, 'PATCH', { active: false });
+    expect(toggled.status).toBe(200);
+    expect(toggled.data.dashboard.metrics.activeInstallations).toBe(1);
+    expect(toggled.data.dashboard.metrics.monthlyObligations).toBeCloseTo(monthly - alarm.monthlyCost, 2);
+    const backup = await request<{ data: { employees: unknown[]; gallery_installations: unknown[] } }>(`/api/saves/${save.id}/backup`);
+    expect(backup.data.data.employees).toHaveLength(24);
+    expect(backup.data.data.gallery_installations).toHaveLength(2);
+  });
+
+  it('starts and completes a real restoration with cost and availability changes', async () => {
+    const save = await newSave('restoration-flow');
+    const artwork = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=1`)).data.items[0];
+    await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    database.prepare("UPDATE artworks SET condition = 40, condition_status = 'damaged', availability = 'gallery' WHERE id = ?").run(artwork.id);
+    const invalidListing = await request(`/api/saves/${save.id}/artworks/${artwork.id}/list`, 'POST', { askingPrice: artwork.currentValue });
+    expect(invalidListing.status).toBe(409);
+    const before = (await request<DashboardData>(`/api/saves/${save.id}`)).data;
+    const expectedCost = Math.round((400 + artwork.currentValue * 0.6 * 0.22) * 100) / 100;
+    const restored = await request<{ artwork: Artwork; dashboard: DashboardData }>(`/api/saves/${save.id}/artworks/${artwork.id}/restore`, 'POST');
+    expect(restored.status).toBe(200);
+    expect(restored.data.artwork.conditionStatus).toBe('under_restoration');
+    expect(restored.data.artwork.availability).toBe('restoration');
+    expect(restored.data.dashboard.metrics.cash).toBeCloseTo(before.metrics.cash - expectedCost, 2);
+    const duplicate = await request(`/api/saves/${save.id}/artworks/${artwork.id}/restore`, 'POST');
+    expect(duplicate.status).toBe(409);
+
+    const local = artwork.id.slice(save.id.length + 1);
+    let nonce = 0;
+    let safeSeed = '';
+    while (nonce < 10000) {
+      const candidateSeed = `restoration-safe-${nonce}`;
+      const theft = createRandom(`${candidateSeed}:1:theft:${local}`)();
+      const damage = createRandom(`${candidateSeed}:1:damage:${local}`)();
+      const valueFactor = Math.min(2.2, 0.55 + artwork.currentValue / 180000);
+      if (theft >= 0.0024 * valueFactor && damage >= 0.0064) { safeSeed = candidateSeed; break; }
+      nonce += 1;
+    }
+    expect(safeSeed).not.toBe('');
+    database.prepare('UPDATE saves SET seed = ? WHERE id = ?').run(safeSeed, save.id);
+    database.prepare('UPDATE artworks SET restoration_week = 1 WHERE id = ?').run(artwork.id);
+    const simulation = await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 1 });
+    expect(simulation.data.reports[0].restorationsCount).toBe(1);
+    expect(simulation.data.reports[0].incidentsCount).toBe(0);
+    const completed = await request<{ artwork: Artwork }>(`/api/saves/${save.id}/artworks/${artwork.id}`);
+    expect(completed.data.artwork.conditionStatus).toBe('ok');
+    expect(completed.data.artwork.condition).toBe(72);
+    expect(completed.data.artwork.availability).toBe('gallery');
+  });
+
+  it('excludes stolen art from net worth and supports failed and successful recovery attempts', async () => {
+    const save = await newSave('recovery-flow');
+    const artwork = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=1`)).data.items[0];
+    await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    database.prepare("UPDATE artworks SET condition_status = 'stolen', availability = 'stolen', theft_week = 0 WHERE id = ?").run(artwork.id);
+    const stolenDashboard = (await request<DashboardData>(`/api/saves/${save.id}`)).data;
+    expect(stolenDashboard.metrics.artworkCount).toBe(0);
+    expect(stolenDashboard.metrics.inventoryValue).toBe(0);
+    expect(stolenDashboard.metrics.stolenArtworks).toBe(1);
+    const local = artwork.id.slice(save.id.length + 1);
+    const cost = Math.round((1000 + artwork.currentValue * 0.025) * 100) / 100;
+
+    let failSeed = '';
+    for (let nonce = 0; nonce < 1000 && !failSeed; nonce += 1) {
+      const candidate = `recovery-fail-${nonce}`;
+      if (createRandom(`${candidate}:0:recovery:${local}`)() >= 0.28) failSeed = candidate;
+    }
+    database.prepare('UPDATE saves SET seed = ? WHERE id = ?').run(failSeed, save.id);
+    const failed = await request<{ recovered: boolean; cost: number; artwork: Artwork; dashboard: DashboardData }>(`/api/saves/${save.id}/artworks/${artwork.id}/recover`, 'POST');
+    expect(failed.status).toBe(200);
+    expect(failed.data.recovered).toBe(false);
+    expect(failed.data.cost).toBeCloseTo(cost, 2);
+    expect(failed.data.artwork.conditionStatus).toBe('stolen');
+    expect(failed.data.dashboard.metrics.cash).toBeCloseTo(stolenDashboard.metrics.cash - cost, 2);
+    const duplicate = await request(`/api/saves/${save.id}/artworks/${artwork.id}/recover`, 'POST');
+    expect(duplicate.status).toBe(409);
+
+    let winSeed = '';
+    for (let nonce = 0; nonce < 1000 && !winSeed; nonce += 1) {
+      const candidate = `recovery-win-${nonce}`;
+      if (createRandom(`${candidate}:1:recovery:${local}`)() < 0.28) winSeed = candidate;
+    }
+    database.prepare('UPDATE saves SET seed = ?, week = 1 WHERE id = ?').run(winSeed, save.id);
+    const recovered = await request<{ recovered: boolean; artwork: Artwork; dashboard: DashboardData }>(`/api/saves/${save.id}/artworks/${artwork.id}/recover`, 'POST');
+    expect(recovered.status).toBe(200);
+    expect(recovered.data.recovered).toBe(true);
+    expect(recovered.data.artwork.conditionStatus).toBe('damaged');
+    expect(recovered.data.artwork.availability).toBe('gallery');
+    expect(recovered.data.dashboard.metrics.artworkCount).toBe(1);
+    expect(recovered.data.dashboard.metrics.stolenArtworks).toBe(0);
+  });
+
   it('persists settings, exports a complete backup and deletes a save', async () => {
     const save = await newSave('backup-settings');
     const settings = await request<DashboardData>(`/api/saves/${save.id}/settings`, 'PATCH', { quality: 'low' });
@@ -232,7 +369,7 @@ describe('game API', () => {
     expect(settings.data.save.settings.quality).toBe('low');
     const backup = await request<{ data: { artworks: unknown[]; save: Row } }>(`/api/saves/${save.id}/backup`);
     expect(backup.status).toBe(200);
-    expect(backup.data.data.artworks).toHaveLength(5000);
+    expect(backup.data.data.artworks).toHaveLength(10240);
     expect(backup.data.data.save.seed).toBe('backup-settings');
     const removed = await request(`/api/saves/${save.id}`, 'DELETE');
     expect(removed.status).toBe(204);

@@ -22,6 +22,8 @@ import {
 import { advanceSimulation, insertNews, insertTransaction } from './simulation.js';
 import { artworkImageSvg } from './artwork-image.js';
 import { createPropertyPlan, getGalleryPlan } from './gallery-plan.js';
+import { getInstallations, getStaff, INSTALLATION_CATALOG } from './operations.js';
+import { attemptRecovery, getConservation, getRestorationQuote } from './conservation.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -253,19 +255,33 @@ export function createApp(database: DatabaseSync) {
       newest: 'a.year DESC, a.title ASC',
     }[String(request.query.sort ?? 'title') as 'title'] ?? 'a.title ASC';
     const rows = database.prepare(`
-      SELECT a.*, ar.name AS artist_name ${from} WHERE ${where}
+      SELECT a.*, ar.name AS artist_name, ar.is_fictional AS artist_fictional ${from} WHERE ${where}
       ORDER BY ${sort} LIMIT ? OFFSET ?
     `).all(...parameters, pageSize, offset) as Row[];
     response.json(paginated(rows.map(mapArtwork), total, page, pageSize));
   });
 
-  app.get('/api/saves/:saveId/artworks/:artworkId/image.svg', (request, response) => {
-    const artwork = getArtwork(database, request.params.saveId, request.params.artworkId);
+  const sendArtworkImage = (request: Request, response: Response) => {
+    const artwork = getArtwork(database, String(request.params.saveId), String(request.params.artworkId));
     if (!artwork) throw new ApiError(404, 'Opera non trovata');
-    response.set('Content-Type', 'image/svg+xml; charset=utf-8');
     response.set('Cache-Control', 'public, max-age=86400');
+    if (artwork.imageMode === 'museum' && artwork.assetPath) {
+      const roots = [resolve('public/museum'), resolve('dist/client/museum')];
+      for (const root of roots) {
+        const path = resolve(root, artwork.assetPath);
+        if (path.startsWith(`${root}/`) && existsSync(path)) {
+          response.set('Content-Type', 'image/jpeg');
+          response.sendFile(path);
+          return;
+        }
+      }
+      throw new ApiError(404, 'Immagine museale non trovata');
+    }
+    response.set('Content-Type', 'image/svg+xml; charset=utf-8');
     response.send(artworkImageSvg(artwork));
-  });
+  };
+  app.get('/api/saves/:saveId/artworks/:artworkId/image', sendArtworkImage);
+  app.get('/api/saves/:saveId/artworks/:artworkId/image.svg', sendArtworkImage);
 
   app.get('/api/saves/:saveId/artworks/:artworkId', (request, response) => {
     const artwork = getArtwork(database, request.params.saveId, request.params.artworkId);
@@ -291,7 +307,7 @@ export function createApp(database: DatabaseSync) {
       const save = requireSave(database, saveId);
       const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
       if (!artwork) throw new ApiError(404, 'Opera non trovata');
-      if (artwork.availability !== 'market' || artwork.owner === 'player' || artwork.asking_price === null) {
+      if (artwork.availability !== 'market' || artwork.owner === 'player' || artwork.asking_price === null || artwork.condition_status !== 'ok') {
         throw new ApiError(409, 'Questa opera non è acquistabile dal market desk');
       }
       const price = Number(artwork.asking_price);
@@ -319,8 +335,8 @@ export function createApp(database: DatabaseSync) {
       requireSave(database, saveId);
       const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
       if (!artwork) throw new ApiError(404, 'Opera non trovata');
-      if (artwork.owner !== 'player' || !['gallery', 'collection'].includes(String(artwork.availability))) {
-        throw new ApiError(409, 'Solo le opere nel tuo inventario possono essere messe in vendita');
+      if (artwork.owner !== 'player' || !['gallery', 'collection'].includes(String(artwork.availability)) || artwork.condition_status !== 'ok') {
+        throw new ApiError(409, 'Solo le tue opere integre e disponibili possono essere messe in vendita');
       }
       database.prepare("UPDATE artworks SET availability = 'market', asking_price = ?, location = 'Market desk' WHERE id = ? AND save_id = ?")
         .run(roundMoney(askingPrice), artworkId, saveId);
@@ -416,6 +432,141 @@ export function createApp(database: DatabaseSync) {
     });
   });
 
+  app.get('/api/saves/:saveId/staff', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getStaff(database, request.params.saveId));
+  });
+
+  app.post('/api/saves/:saveId/staff/:employeeId/hire', (request, response) => {
+    const saveId = request.params.saveId;
+    const employeeId = request.params.employeeId;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const employee = database.prepare('SELECT * FROM employees WHERE id = ? AND save_id = ?').get(employeeId, saveId) as Row | undefined;
+      if (!employee) throw new ApiError(404, 'Candidato non trovato');
+      if (employee.status !== 'candidate') throw new ApiError(409, 'Questo profilo non è più disponibile');
+      const cost = Number(employee.hiring_cost);
+      if (Number(save.cash) < cost) throw new ApiError(400, 'Liquidità insufficiente per il costo di assunzione');
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(cost, new Date().toISOString(), saveId);
+      database.prepare("UPDATE employees SET status = 'active', hired_week = ? WHERE id = ? AND save_id = ?").run(Number(save.week), employeeId, saveId);
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'staff_hiring', -cost, String(employee.name), `Assunzione: ${employee.role}`);
+      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Personale', `${employee.name} entra nel team`, `Nuovo ${employee.role} con salario mensile di ${Number(employee.salary).toLocaleString('en-US')} USD.`, 'positive');
+    });
+    response.json({ staff: getStaff(database, saveId), dashboard: getDashboard(database, saveId) });
+  });
+
+  app.post('/api/saves/:saveId/staff/:employeeId/dismiss', (request, response) => {
+    const saveId = request.params.saveId;
+    const employeeId = request.params.employeeId;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const employee = database.prepare('SELECT * FROM employees WHERE id = ? AND save_id = ?').get(employeeId, saveId) as Row | undefined;
+      if (!employee) throw new ApiError(404, 'Dipendente non trovato');
+      if (employee.status !== 'active') throw new ApiError(409, 'Il dipendente non è attivo');
+      const severance = Number(employee.salary);
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(severance, new Date().toISOString(), saveId);
+      database.prepare("UPDATE employees SET status = 'dismissed' WHERE id = ? AND save_id = ?").run(employeeId, saveId);
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'staff_severance', -severance, String(employee.name), `Licenziamento e mensilità di preavviso: ${employee.role}`);
+    });
+    response.json({ staff: getStaff(database, saveId), dashboard: getDashboard(database, saveId) });
+  });
+
+  app.get('/api/saves/:saveId/installations', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getInstallations(database, request.params.saveId));
+  });
+
+  app.post('/api/saves/:saveId/installations', (request, response) => {
+    const saveId = request.params.saveId;
+    const playerPropertyId = String(request.body?.playerPropertyId ?? '');
+    const catalogKey = String(request.body?.catalogKey ?? '');
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const definition = INSTALLATION_CATALOG.find((item) => item.key === catalogKey);
+      if (!definition) throw new ApiError(400, 'Installazione non valida');
+      const property = database.prepare('SELECT * FROM player_properties WHERE id = ? AND save_id = ?').get(playerPropertyId, saveId) as Row | undefined;
+      if (!property) throw new ApiError(404, 'Sede non trovata');
+      const duplicate = database.prepare('SELECT id FROM gallery_installations WHERE save_id = ? AND player_property_id = ? AND catalog_key = ?').get(saveId, playerPropertyId, catalogKey);
+      if (duplicate) throw new ApiError(409, 'Installazione già presente in questa sede');
+      if (Number(save.cash) < definition.cost) throw new ApiError(400, 'Liquidità insufficiente per l’installazione');
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(definition.cost, new Date().toISOString(), saveId);
+      database.prepare(`
+        INSERT INTO gallery_installations (
+          id, save_id, player_property_id, catalog_key, name, kind, cost, monthly_cost, installed_week, active
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `).run(randomUUID(), saveId, playerPropertyId, catalogKey, definition.name, definition.kind, definition.cost, definition.monthlyCost, Number(save.week));
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'installation', -definition.cost, 'Allestimento galleria', `Installazione: ${definition.name}`);
+      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Galleria', `Installazione attivata: ${definition.name}`, `${definition.effectLabel}. Costo ricorrente: ${definition.monthlyCost.toLocaleString('en-US')} USD ogni quattro settimane.`, 'positive');
+    });
+    response.json({ installations: getInstallations(database, saveId), dashboard: getDashboard(database, saveId) });
+  });
+
+  app.patch('/api/saves/:saveId/installations/:installationId', (request, response) => {
+    const saveId = request.params.saveId;
+    requireSave(database, saveId);
+    const active = Number(request.body?.active ? 1 : 0);
+    const result = database.prepare('UPDATE gallery_installations SET active = ? WHERE id = ? AND save_id = ?').run(active, request.params.installationId, saveId);
+    if (result.changes === 0) throw new ApiError(404, 'Installazione non trovata');
+    response.json({ installations: getInstallations(database, saveId), dashboard: getDashboard(database, saveId) });
+  });
+
+  app.get('/api/saves/:saveId/conservation', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getConservation(database, request.params.saveId));
+  });
+
+  app.post('/api/saves/:saveId/artworks/:artworkId/restore', (request, response) => {
+    const saveId = request.params.saveId;
+    const artworkId = request.params.artworkId;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
+      if (!artwork) throw new ApiError(404, 'Opera non trovata');
+      if (artwork.owner !== 'player' || !['ok', 'damaged'].includes(String(artwork.condition_status)) || Number(artwork.condition) >= 100) {
+        throw new ApiError(409, 'Solo una tua opera danneggiata o usurata può essere restaurata');
+      }
+      const quote = getRestorationQuote(database, saveId, artwork);
+      if (Number(save.cash) < quote.cost) throw new ApiError(400, `Liquidità insufficiente: il restauro costa ${quote.cost.toLocaleString('en-US')} USD`);
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(quote.cost, new Date().toISOString(), saveId);
+      database.prepare(`
+        UPDATE artworks SET condition_status = 'under_restoration', availability = 'restoration',
+          location = 'Laboratorio di restauro', restoration_week = ?, asking_price = NULL WHERE id = ? AND save_id = ?
+      `).run(Number(save.week) + quote.weeks, artworkId, saveId);
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'restoration', -quote.cost, 'Laboratorio di restauro', `Restauro: ${artwork.title}`, artworkId);
+      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Conservazione', `Restauro avviato per ${artwork.title}`, `Completamento previsto alla settimana ${Number(save.week) + quote.weeks}. L’opera non è disponibile per vendita o prestito.`, 'neutral');
+    });
+    response.json({ artwork: getArtwork(database, saveId, artworkId), dashboard: getDashboard(database, saveId) });
+  });
+
+  app.post('/api/saves/:saveId/artworks/:artworkId/recover', (request, response) => {
+    const saveId = request.params.saveId;
+    const artworkId = request.params.artworkId;
+    let result: { recovered: boolean; cost: number; chance: number };
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      try {
+        result = attemptRecovery(database, saveId, artworkId, Number(save.week));
+      } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'ARTWORK_NOT_FOUND') throw new ApiError(404, 'Opera non trovata');
+        if (code === 'ARTWORK_NOT_STOLEN') throw new ApiError(409, 'Solo un’opera rubata può essere recuperata');
+        if (code === 'RECOVERY_ALREADY_ATTEMPTED') throw new ApiError(409, 'Hai già tentato il recupero in questa settimana');
+        if (code === 'INSUFFICIENT_CASH') throw new ApiError(400, 'Liquidità insufficiente per finanziare il recupero');
+        throw error;
+      }
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(result.cost, new Date().toISOString(), saveId);
+      const artwork = database.prepare('SELECT title FROM artworks WHERE id = ?').get(artworkId) as Row;
+      insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'recovery', -result.cost, 'Unità di recupero arte', `Recupero: ${artwork.title}`, artworkId);
+      insertNews(
+        database, saveId, Number(save.week), String(save.game_date), 'Sicurezza',
+        result.recovered ? `${artwork.title} recuperata` : `Recupero fallito per ${artwork.title}`,
+        result.recovered ? 'L’opera è rientrata in galleria danneggiata e deve essere sottoposta a restauro.' : 'L’opera risulta ancora rubata; potrai riprovare nella settimana successiva.',
+        result.recovered ? 'positive' : 'negative',
+      );
+    });
+    response.json({ ...result!, artwork: getArtwork(database, saveId, artworkId), dashboard: getDashboard(database, saveId) });
+  });
+
   app.post('/api/saves/:saveId/simulate', (request, response) => {
     const saveId = request.params.saveId;
     requireSave(database, saveId);
@@ -449,8 +600,9 @@ export function createApp(database: DatabaseSync) {
   app.get('/api/saves/:saveId/backup', (request, response) => {
     const save = requireSave(database, request.params.saveId);
     const tables = [
-      'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artists', 'artworks', 'artwork_valuations',
-      'transactions', 'auctions', 'collectors', 'competitors', 'news', 'weekly_reports', 'market_indices',
+      'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'employees', 'gallery_installations',
+      'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
+      'news', 'weekly_reports', 'market_indices',
     ];
     const data: Record<string, unknown> = { save };
     for (const table of tables) {

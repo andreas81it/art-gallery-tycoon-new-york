@@ -13,6 +13,7 @@ import type {
   WeeklyReport,
 } from '../shared/types.js';
 import type { Row } from './db.js';
+import { getSecurityScore } from './operations.js';
 
 export function mapSave(row: Row): SaveSummary {
   return {
@@ -66,6 +67,8 @@ export function mapArtwork(row: Row): Artwork {
     artistName: String(row.artist_name ?? ''),
     title: String(row.title),
     year: Number(row.year),
+    dateLabel: row.date_label === null ? null : String(row.date_label),
+    dimensionsLabel: row.dimensions_label === null ? null : String(row.dimensions_label),
     category: String(row.category),
     subcategory: String(row.subcategory),
     movement: String(row.movement),
@@ -78,6 +81,11 @@ export function mapArtwork(row: Row): Artwork {
     authenticity: String(row.authenticity),
     provenance: String(row.provenance),
     condition: Number(row.condition),
+    conditionStatus: row.condition_status as Artwork['conditionStatus'],
+    damageNotes: String(row.damage_notes ?? ''),
+    restorationWeek: row.restoration_week === null ? null : Number(row.restoration_week),
+    theftWeek: row.theft_week === null ? null : Number(row.theft_week),
+    recoveryWeek: row.recovery_week === null ? null : Number(row.recovery_week),
     currentValue: Number(row.current_value),
     historicalValue: Number(row.historical_value),
     purchasePrice: row.purchase_price === null ? null : Number(row.purchase_price),
@@ -87,6 +95,12 @@ export function mapArtwork(row: Row): Artwork {
     availability: row.availability as Artwork['availability'],
     imageSeed: Number(row.image_seed),
     imageScene: String(row.image_scene) as ArtworkScene,
+    imageMode: row.image_mode as Artwork['imageMode'],
+    assetPath: row.asset_path === null ? null : String(row.asset_path),
+    sourceUrl: row.source_url === null ? null : String(row.source_url),
+    license: row.license === null ? null : String(row.license),
+    externalId: row.external_id === null ? null : String(row.external_id),
+    artistFictional: Boolean(row.artist_fictional ?? row.is_fictional ?? 1),
     presentationVersion: Number(row.presentation_version),
     createdWeek: Number(row.created_week),
   };
@@ -107,12 +121,16 @@ export function mapArtist(row: Row): Artist {
     quotation: Number(row.quotation),
     rarity: Number(row.rarity),
     productivity: Number(row.productivity),
+    isFictional: Boolean(row.is_fictional ?? 1),
+    sourceUrl: row.source_url === null || row.source_url === undefined ? null : String(row.source_url),
+    license: row.license === null || row.license === undefined ? null : String(row.license),
+    externalId: row.external_id === null || row.external_id === undefined ? null : String(row.external_id),
     artworkCount: row.artwork_count === undefined ? undefined : Number(row.artwork_count),
   };
 }
 
 const artworkSelect = `
-  SELECT a.*, ar.name AS artist_name
+  SELECT a.*, ar.name AS artist_name, ar.is_fictional AS artist_fictional
   FROM artworks a
   JOIN artists ar ON ar.id = a.artist_id
 `;
@@ -147,14 +165,24 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
 
   const inventory = database.prepare(`
     SELECT COUNT(*) AS count, COALESCE(SUM(current_value), 0) AS value
-    FROM artworks WHERE save_id = ? AND owner = 'player'
+    FROM artworks WHERE save_id = ? AND owner = 'player' AND condition_status <> 'stolen'
   `).get(saveId) as Row;
+  const operations = database.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM employees WHERE save_id = ? AND status = 'active') AS staff_count,
+      (SELECT COUNT(*) FROM gallery_installations WHERE save_id = ? AND active = 1) AS installations_count,
+      (SELECT COALESCE(SUM(salary), 0) FROM employees WHERE save_id = ? AND status = 'active') AS salaries,
+      (SELECT COALESCE(SUM(monthly_cost), 0) FROM gallery_installations WHERE save_id = ? AND active = 1) AS installation_costs
+  `).get(saveId, saveId, saveId, saveId) as Row;
+  const securityScore = getSecurityScore(database, saveId);
+  const damaged = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND owner = 'player' AND condition_status IN ('damaged', 'under_restoration')").get(saveId) as Row;
+  const stolen = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND owner = 'player' AND condition_status = 'stolen'").get(saveId) as Row;
   const realEstateValue = properties
     .filter((item) => item.tenure === 'purchase')
     .reduce((total, item) => total + item.property.price, 0);
   const monthlyObligations = properties.reduce(
     (total, item) => total + item.monthlyObligation + item.property.monthlyCost,
-    0,
+    Number(operations.salaries) + Number(operations.installation_costs),
   );
   const inventoryValue = Number(inventory.value);
   const cash = Number(saveRow.cash);
@@ -186,6 +214,11 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
       netWorth: cash + inventoryValue + realEstateValue,
       weeklyCashFlow: reportRows.length > 0 ? Number(reportRows[0].ending_cash) - Number(reportRows[0].starting_cash) : 0,
       monthlyObligations,
+      staffCount: Number(operations.staff_count),
+      activeInstallations: Number(operations.installations_count),
+      securityScore,
+      damagedArtworks: Number(damaged.count),
+      stolenArtworks: Number(stolen.count),
     },
     reputation: {
       commercial: Number(saveRow.reputation_commercial),
@@ -238,8 +271,11 @@ export function mapReport(row: Row): WeeklyReport {
     startingCash: Number(row.starting_cash),
     endingCash: Number(row.ending_cash),
     salesRevenue: Number(row.sales_revenue),
+    servicesRevenue: Number(row.services_revenue ?? 0),
     purchaseCosts: Number(row.purchase_costs),
     operatingCosts: Number(row.operating_costs),
+    incidentsCount: Number(row.incidents_count ?? 0),
+    restorationsCount: Number(row.restorations_count ?? 0),
     salesCount: Number(row.sales_count),
     purchasesCount: Number(row.purchases_count),
     averageMarketChange: Number(row.average_market_change),

@@ -87,6 +87,25 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
   await page.waitForTimeout(1200);
   await page.screenshot({ path: 'test-results/gallery-3d.png', fullPage: true });
 
+  await page.locator('.sidebar-nav').getByRole('button', { name: 'Operations', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /Personale/ })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Ruolo', exact: true }).selectOption({ label: 'Responsabile sicurezza' });
+  await page.locator('.employee-card').filter({ hasText: 'Responsabile sicurezza' }).first().getByRole('button', { name: /Assumi/ }).click();
+  await expect(page.locator('.operations-section .panel').first()).toContainText('Responsabile sicurezza');
+  await page.getByRole('tab', { name: /Aree & strumenti/ }).click();
+  const alarmCard = page.locator('.installation-card').filter({ hasText: 'Antifurto e controllo accessi' });
+  await alarmCard.getByRole('button', { name: 'Installa', exact: true }).click();
+  await page.getByRole('button', { name: 'Conferma installazione', exact: true }).click();
+  await expect(page.locator('.installed-list')).toContainText('Antifurto e controllo accessi');
+  const cafeCard = page.locator('.installation-card').filter({ hasText: 'Caffè letterario' });
+  await cafeCard.getByRole('button', { name: 'Installa', exact: true }).click();
+  await page.getByRole('button', { name: 'Conferma installazione', exact: true }).click();
+  await expect(page.locator('.installed-list')).toContainText('Caffè letterario');
+  await page.getByRole('tab', { name: /Conservazione/ }).click();
+  await page.getByRole('combobox', { name: 'Mostra', exact: true }).selectOption('all');
+  await expect(page.locator('.conservation-list')).toContainText(artworkTitle ?? '');
+  await page.screenshot({ path: 'test-results/operations.png', fullPage: true });
+
   await page.locator('.sidebar-nav').getByRole('button', { name: 'Catalogo & artisti', exact: true }).click();
   await expect(page.locator('.catalog-page .artwork-card').first()).toBeVisible();
   const catalogTitles = await page.locator('.catalog-page .artwork-title').allTextContents();
@@ -101,6 +120,17 @@ test('foundation loop is playable and persistent in a real browser', async ({ pa
     return bounds.top < window.innerHeight && bounds.bottom > 0;
   }).every((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await page.screenshot({ path: 'test-results/catalog.png', fullPage: false });
+  await page.getByRole('combobox', { name: 'Categoria', exact: true }).selectOption({ label: 'Fotografia' });
+  await expect(page.locator('.filter-row')).toContainText('60 risultati');
+  await expect(page.locator('.catalog-page .museum-badge')).toHaveCount(24);
+  await page.locator('.catalog-page .artwork-title').first().click();
+  await expect(page.locator('.artwork-detail-image')).toContainText('Metropolitan Museum of Art');
+  await expect(page.locator('.museum-provenance')).toContainText('Record museale reale');
+  await page.locator('.artwork-detail-topbar').getByRole('button', { name: 'Chiudi' }).click();
+  await page.getByRole('combobox', { name: 'Categoria', exact: true }).selectOption({ label: 'Scultura' });
+  await expect(page.locator('.filter-row')).toContainText('60 risultati');
+  await expect(page.locator('.catalog-page .museum-badge')).toHaveCount(24);
+  await page.getByRole('combobox', { name: 'Categoria', exact: true }).selectOption('');
   await page.locator('.segmented-control').getByRole('button', { name: 'Artisti', exact: true }).click();
   await expect(page.locator('.artist-card').first()).toBeVisible();
 

@@ -15,6 +15,7 @@ import {
 } from './content.js';
 import { mapSave } from './mappers.js';
 import { ARTWORK_PRESENTATION_VERSION, reserveArtworkTitle, selectArtworkScene } from './artwork-presentation.js';
+import { importMuseumCollection } from './museum-collection.js';
 
 const CONDITIONS = ['Eccellente', 'Ottime', 'Buone', 'Da restaurare'];
 
@@ -51,6 +52,7 @@ export function createGame(database: DatabaseSync, input: NewGameInput): SaveSum
   );
 
     seedWorld(database, id, input);
+    importMuseumCollection(database, id);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');
@@ -64,6 +66,7 @@ export function createGame(database: DatabaseSync, input: NewGameInput): SaveSum
 function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput): void {
   const random = createRandom(`${input.seed}:world-v1`);
   const presentationRandom = createRandom(`${input.seed}:presentation-v2`);
+  const fictionCategories = CATEGORIES.filter((category) => !['Fotografia', 'Scultura'].includes(category.name));
   const competitorNames = Array.from({ length: 40 }, (_, index) =>
     `${COMPETITOR_PREFIXES[index % COMPETITOR_PREFIXES.length]} ${index < 20 ? 'Gallery' : 'Editions'}`,
   );
@@ -118,13 +121,13 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
   `);
   const artists: { id: string; name: string; category: number; movement: string; reputation: number; quotation: number; birth: number; death: number | null }[] = [];
 
-  for (let index = 0; index < 500; index += 1) {
+  for (let index = 0; index < 1000; index += 1) {
     const id = `${saveId}-artist-${index}`;
-    const name = `${FIRST_NAMES[index % 20]} ${LAST_NAMES[Math.floor(index / 20)]}`;
+    const name = `${FIRST_NAMES[index % FIRST_NAMES.length]} ${LAST_NAMES[Math.floor(index / FIRST_NAMES.length) % LAST_NAMES.length]}`;
     const deceased = index % 9 === 0;
     const birth = deceased ? randomInt(random, 1925, 1955) : randomInt(random, 1950, 1998);
     const death = deceased ? Math.min(2020, birth + randomInt(random, 38, 75)) : null;
-    const category = index % CATEGORIES.length;
+    const category = index % fictionCategories.length;
     const movement = pick(random, MOVEMENTS);
     const nationality = pick(random, NATIONALITIES);
     const reputation = Math.round(18 + random() * 76);
@@ -132,10 +135,10 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
     const quotation = roundMoney(500 + reputation * reputation * 28 + random() * 9000);
     const rarity = roundMoney(0.35 + random() * 0.65);
     const productivity = roundMoney(0.25 + random() * 0.75);
-    const biography = `${name} è un artista immaginario di nazionalità ${nationality.toLowerCase()}, nato nel ${birth}. La sua ricerca ${movement.toLowerCase()} approfondisce ${THEMES[index % THEMES.length].toLowerCase()} attraverso il linguaggio della ${CATEGORIES[category].name.toLowerCase()}. Mostre e collezioni del mondo simulato ne modificano nel tempo reputazione e quotazioni.`;
+    const biography = `${name} è un artista immaginario di nazionalità ${nationality.toLowerCase()}, nato nel ${birth}. La sua ricerca ${movement.toLowerCase()} approfondisce ${THEMES[index % THEMES.length].toLowerCase()} attraverso il linguaggio della ${fictionCategories[category].name.toLowerCase()}. Mostre e collezioni del mondo simulato ne modificano nel tempo reputazione e quotazioni.`;
     artistStatement.run(
       id, saveId, name, birth, death, nationality, biography, movement,
-      CATEGORIES[category].name, reputation, popularity, quotation, rarity, productivity,
+      fictionCategories[category].name, reputation, popularity, quotation, rarity, productivity,
     );
     artists.push({ id, name, category, movement, reputation, quotation, birth, death });
   }
@@ -155,9 +158,9 @@ function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput):
   const auctionArtworks = new Set(Array.from({ length: 24 }, (_, index) => index * 13));
   const usedTitles = new Set<string>();
 
-  for (let index = 0; index < 5000; index += 1) {
+  for (let index = 0; index < 10000; index += 1) {
     const artist = artists[Math.floor(index / 10)];
-    const category = CATEGORIES[artist.category];
+    const category = fictionCategories[artist.category];
     const id = `${saveId}-artwork-${index}`;
     const latestYear = artist.death ?? 2024;
     const year = Math.min(latestYear, artist.birth + randomInt(random, 20, Math.max(20, latestYear - artist.birth)));

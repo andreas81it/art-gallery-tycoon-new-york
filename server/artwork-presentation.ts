@@ -5,7 +5,7 @@ import type { Row } from './db.js';
 
 export { ARTWORK_SCENE_LABELS } from '../shared/types.js';
 
-export const ARTWORK_PRESENTATION_VERSION = 3;
+export const ARTWORK_PRESENTATION_VERSION = 4;
 
 export interface ArtworkPresentationInput {
   id: string;
@@ -44,6 +44,8 @@ const FALLBACK_SCENES: ArtworkScene[] = ['ritratto', 'paesaggio', 'citta', 'figu
 
 export function selectArtworkScene(input: Pick<ArtworkPresentationInput, 'imageSeed' | 'category' | 'movement' | 'themes'>): ArtworkScene {
   if (input.category === 'Scultura') return 'scultura';
+  if (input.category === 'Fotografia') return 'fotografia';
+  if (input.category === 'Design e arti applicate') return 'design';
   const random = createRandom(`${input.imageSeed}:scene:v2`);
   const roll = random();
   if (input.category === 'Arte concettuale' && roll < 0.72) return 'concettuale';
@@ -122,6 +124,20 @@ const TITLE_TEMPLATES: Record<ArtworkScene, string[]> = {
     'Monumento: {place} e {object}', 'Materia per {nounWithArticle}, {object} e {light}',
     '{nounWithArticleCapitalized} occupa lo spazio di {place}', 'Forma per {person} e {nounWithArticle}',
   ],
+  fotografia: [
+    'Documento per {place}, {time}', 'Archivio fotografico: {person} e {object}',
+  ],
+  design: [
+    'Oggetto per {nounWithArticle} e {object}', 'Progetto domestico: {object} e {light}',
+    '{object} da collezione per {person}', 'Forma domestica: {nounWithArticle} e {object2}',
+    'Progetto per abitare {place} con {object}', '{object}, {object2} e {light} per {person}',
+    'Studio di {noun} applicato a {object}', 'Edizione di design per {place} e {nounWithArticle}',
+    '{nounWithArticleCapitalized} diventa {object} con {light}', 'Mobile e oggetto per {person}, {place}',
+  ],
+  documento: [
+    'Studio su carta per {person} e {object}', 'Documento: {nounWithArticle} e {place}',
+    'Ricerca per {action}, {object} e {light}', 'Appunti per {nounWithArticle} e {object2}',
+  ],
 };
 
 function nounWithArticle(noun: string, capitalize = false): string {
@@ -195,7 +211,8 @@ export function migrateArtworkPresentations(database: DatabaseSync): void {
   const rows = database.prepare(`
     SELECT a.* FROM artworks a
     JOIN artists ar ON ar.id = a.artist_id
-    WHERE ar.is_fictional = 1 AND (a.presentation_version < ? OR a.image_scene = '')
+    WHERE ar.is_fictional = 1 AND a.category NOT IN ('Fotografia', 'Scultura')
+      AND (a.presentation_version < ? OR a.image_scene = '')
     ORDER BY a.save_id, a.rowid
   `).all(ARTWORK_PRESENTATION_VERSION) as Row[];
   if (rows.length === 0) return;

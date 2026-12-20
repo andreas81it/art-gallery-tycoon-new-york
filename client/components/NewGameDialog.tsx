@@ -71,7 +71,7 @@ export function NewGameDialog({ onClose, onCreate }: { onClose: () => void; onCr
           </div>
         ) : (
           <div className="form-grid">
-            <label className="field"><span>Specializzazione iniziale</span><select value={form.specialization} onChange={(event) => update('specialization', event.target.value)}><option>Generalista</option><option>Pittura</option><option>Scultura</option><option>Fotografia</option><option>Arte digitale</option><option>Grafica</option><option>Arte concettuale</option></select></label>
+            <label className="field"><span>Specializzazione iniziale</span><select value={form.specialization} onChange={(event) => update('specialization', event.target.value)}><option>Generalista</option><option>Pittura</option><option>Scultura</option><option>Fotografia</option><option>Arte digitale</option><option>Grafica</option><option>Arte concettuale</option><option>Design e arti applicate</option></select></label>
             <label className="field"><span>Data di inizio</span><input type="date" value={form.startDate} onChange={(event) => update('startDate', event.target.value)} required /></label>
             <label className="field field-span-2"><span>Capitale iniziale · <strong>{formatMoney(form.startingCapital)}</strong></span><input type="range" min="50000" max="10000000" step="50000" value={form.startingCapital} onChange={(event) => update('startingCapital', Number(event.target.value))} /><div className="range-labels"><span>50 mila</span><span>10 milioni USD</span></div></label>
             <div className="field field-span-2 capital-presets">{[250000, 1000000, 5000000].map((value) => <button type="button" key={value} className={cx('chip', form.startingCapital === value && 'active')} onClick={() => update('startingCapital', value)}>{formatMoney(value, true)}</button>)}</div>
@@ -83,7 +83,7 @@ export function NewGameDialog({ onClose, onCreate }: { onClose: () => void; onCr
         <div className="modal-actions">
           {step === 2 ? <button type="button" className="button button-ghost" onClick={() => setStep(1)} disabled={busy}><ArrowLeft size={16} /> Indietro</button> : <button type="button" className="button button-ghost" onClick={onClose} disabled={busy}>Annulla</button>}
           <button className="button button-primary" disabled={busy} type="submit">
-            {busy ? <><LoaderCircle size={17} className="spin" /> Generazione di 5.000 opere…</> : step === 1 ? <>Configura il mondo <ArrowRight size={16} /></> : 'Fondamenta la galleria'}
+            {busy ? <><LoaderCircle size={17} className="spin" /> Generazione di 10.000 opere e del catalogo museale…</> : step === 1 ? <>Configura il mondo <ArrowRight size={16} /></> : 'Fondamenta la galleria'}
           </button>
         </div>
       </form>

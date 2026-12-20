@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
-import { createDatabase, addWeeks, localId, type Row } from '../server/db';
+import { DatabaseSync } from 'node:sqlite';
+import { createDatabase, initializeSchema, addWeeks, localId, type Row } from '../server/db';
 import { createGame } from '../server/seed';
 import { advanceSimulation } from '../server/simulation';
 import { getArtwork, getDashboard } from '../server/mappers';
 import { artworkImageSvg } from '../server/artwork-image';
 import { ARTWORK_PRESENTATION_VERSION } from '../server/artwork-presentation';
 import { createRandom } from '../shared/rng';
+import { processIncidents } from '../server/conservation';
 import { gameInput } from './helpers';
 
 let database: DatabaseSync;
@@ -25,13 +26,17 @@ afterEach(() => {
 describe('deterministic world and persistence', () => {
   it('creates the complete initial relational world', () => {
     const save = createGame(database, gameInput('world-counts'));
-    const expected = { properties: 30, artists: 500, artworks: 5000, collectors: 1000, competitors: 40, auctions: 24 };
+    const expected = { properties: 30, artworks: 10240, collectors: 1000, competitors: 40, auctions: 24 };
     for (const [table, count] of Object.entries(expected)) {
       const row = database.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE save_id = ?`).get(save.id) as Row;
       expect(Number(row.count), table).toBe(count);
     }
     const fictional = database.prepare('SELECT COUNT(*) AS count FROM artists WHERE save_id = ? AND is_fictional = 1').get(save.id) as Row;
-    expect(Number(fictional.count)).toBe(500);
+    expect(Number(fictional.count)).toBe(1000);
+    const museum = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'museum'").get(save.id) as Row;
+    expect(Number(museum.count)).toBe(240);
+    const artists = database.prepare('SELECT COUNT(*) AS count FROM artists WHERE save_id = ?').get(save.id) as Row;
+    expect(Number(artists.count)).toBeGreaterThanOrEqual(1200);
     expect(getDashboard(database, save.id).metrics.cash).toBe(10000000);
   });
 
@@ -47,21 +52,45 @@ describe('deterministic world and persistence', () => {
     expect(first.imageSeed).not.toBe(second.imageSeed);
   });
 
+  it('uses local real museum assets for every photograph and sculpture', () => {
+    const save = createGame(database, gameInput('museum-catalog'));
+    const rows = database.prepare(`
+      SELECT a.*, ar.is_fictional FROM artworks a JOIN artists ar ON ar.id = a.artist_id
+      WHERE a.save_id = ? AND a.category IN ('Fotografia', 'Scultura')
+    `).all(save.id) as Row[];
+    expect(rows).toHaveLength(120);
+    expect(rows.filter((row) => row.category === 'Fotografia')).toHaveLength(60);
+    expect(rows.filter((row) => row.category === 'Scultura')).toHaveLength(60);
+    for (const row of rows) {
+      expect(Number(row.is_fictional)).toBe(0);
+      expect(String(row.image_mode)).toBe('museum');
+      expect(String(row.source_url)).toContain('metmuseum.org');
+      expect(String(row.license)).toContain('CC0');
+      expect(existsSync(join(process.cwd(), 'public/museum', String(row.asset_path)))).toBe(true);
+    }
+    expect(new Set(rows.map((row) => String(row.asset_path))).size).toBe(120);
+    const fictional = database.prepare("SELECT COUNT(*) AS count FROM artworks a JOIN artists ar ON ar.id = a.artist_id WHERE a.save_id = ? AND ar.is_fictional = 1 AND a.category IN ('Fotografia', 'Scultura')").get(save.id) as Row;
+    expect(Number(fictional.count)).toBe(0);
+    const allMuseum = database.prepare("SELECT asset_path FROM artworks WHERE save_id = ? AND image_mode = 'museum'").all(save.id) as Row[];
+    expect(allMuseum).toHaveLength(240);
+    expect(new Set(allMuseum.map((row) => String(row.asset_path))).size).toBe(240);
+  });
+
   it('generates unique titles and distinct deterministic scenes across the catalogue', () => {
     const save = createGame(database, gameInput('presentation-diversity'));
-    const titleCounts = database.prepare('SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles FROM artworks WHERE save_id = ?').get(save.id) as Row;
-    expect(Number(titleCounts.total)).toBe(5000);
-    expect(Number(titleCounts.unique_titles)).toBe(5000);
-    const titles = database.prepare('SELECT title FROM artworks WHERE save_id = ?').all(save.id).map((row) => String((row as Row).title));
-    expect(new Set(titles.map((title) => title.split(' — ')[0])).size).toBe(5000);
-    const numberedTitles = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND title GLOB '* [0-9][0-9][0-9][0-9]'").get(save.id) as Row;
+    const titleCounts = database.prepare("SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles FROM artworks WHERE save_id = ? AND image_mode = 'procedural'").get(save.id) as Row;
+    expect(Number(titleCounts.total)).toBe(10000);
+    expect(Number(titleCounts.unique_titles)).toBe(10000);
+    const titles = database.prepare("SELECT title FROM artworks WHERE save_id = ? AND image_mode = 'procedural'").all(save.id).map((row) => String((row as Row).title));
+    expect(new Set(titles.map((title) => title.split(' — ')[0])).size).toBe(10000);
+    const numberedTitles = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND title GLOB '* [0-9][0-9][0-9][0-9]'").get(save.id) as Row;
     expect(Number(numberedTitles.count)).toBe(0);
-    const scenes = database.prepare('SELECT image_scene, COUNT(*) AS count FROM artworks WHERE save_id = ? GROUP BY image_scene').all(save.id) as Row[];
+    const scenes = database.prepare("SELECT image_scene, COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'procedural' GROUP BY image_scene").all(save.id) as Row[];
     expect(scenes).toHaveLength(11);
     scenes.forEach((scene) => expect(Number(scene.count)).toBeGreaterThan(100));
     const svgs = new Set<string>();
     scenes.forEach((scene) => {
-      const row = database.prepare('SELECT id FROM artworks WHERE save_id = ? AND image_scene = ? LIMIT 1').get(save.id, scene.image_scene) as Row;
+      const row = database.prepare("SELECT id FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND image_scene = ? LIMIT 1").get(save.id, scene.image_scene) as Row;
       const artwork = getArtwork(database, save.id, String(row.id))!;
       const svg = artworkImageSvg(artwork);
       expect(svg).toContain(`data-scene="${String(scene.image_scene)}"`);
@@ -71,9 +100,30 @@ describe('deterministic world and persistence', () => {
       svgs.add(svg);
     });
     expect(svgs.size).toBe(11);
-    const sampleRows = database.prepare('SELECT id FROM artworks WHERE save_id = ? ORDER BY rowid LIMIT 24').all(save.id) as Row[];
+    const sampleRows = database.prepare("SELECT id FROM artworks WHERE save_id = ? AND image_mode = 'procedural' ORDER BY rowid LIMIT 24").all(save.id) as Row[];
     const sampleSvgs = sampleRows.map((row) => artworkImageSvg(getArtwork(database, save.id, String(row.id))!));
     expect(new Set(sampleSvgs).size).toBe(24);
+  });
+
+  it('adds conservation columns before creating their indexes on a legacy schema', () => {
+    const legacy = new DatabaseSync(':memory:');
+    try {
+      legacy.exec(`
+        CREATE TABLE saves (id TEXT PRIMARY KEY);
+        CREATE TABLE artists (id TEXT PRIMARY KEY);
+        CREATE TABLE artworks (
+          id TEXT PRIMARY KEY, save_id TEXT, artist_id TEXT, category TEXT,
+          availability TEXT, owner TEXT, condition REAL
+        );
+      `);
+      expect(() => initializeSchema(legacy)).not.toThrow();
+      const columns = legacy.prepare('PRAGMA table_info(artworks)').all() as Row[];
+      expect(columns.some((column) => column.name === 'condition_status')).toBe(true);
+      const indexes = legacy.prepare('PRAGMA index_list(artworks)').all() as Row[];
+      expect(indexes.some((index) => index.name === 'idx_artworks_condition')).toBe(true);
+    } finally {
+      legacy.close();
+    }
   });
 
   it('migrates legacy fictional artwork titles without changing their economic data', () => {
@@ -84,10 +134,13 @@ describe('deterministic world and persistence', () => {
       const save = createGame(fileDatabase, gameInput('presentation-migration'));
       const artworkId = `${save.id}-artwork-42`;
       const before = fileDatabase.prepare('SELECT current_value FROM artworks WHERE id = ?').get(artworkId) as Row;
-      fileDatabase.prepare("UPDATE artworks SET image_scene = '', presentation_version = 1, category = 'Pittura', movement = 'Arte relazionale', themes = '[\"Memoria\"]' WHERE save_id = ?").run(save.id);
+      fileDatabase.prepare("UPDATE artworks SET image_scene = '', presentation_version = 1, category = 'Pittura', movement = 'Arte relazionale', themes = '[\"Memoria\"]' WHERE save_id = ? AND image_mode = 'procedural'").run(save.id);
       const protectedId = `${save.id}-artwork-50`;
       fileDatabase.prepare('UPDATE artists SET is_fictional = 0 WHERE id = (SELECT artist_id FROM artworks WHERE id = ?)').run(protectedId);
       fileDatabase.prepare("UPDATE artworks SET title = 'Opera storica protetta', image_scene = '', presentation_version = 1 WHERE id = ?").run(protectedId);
+      const legacyId = `${save.id}-artwork-60`;
+      fileDatabase.prepare("UPDATE artworks SET title = 'Legacy photo', category = 'Fotografia', image_scene = 'fotografia', presentation_version = ? WHERE id = ?").run(ARTWORK_PRESENTATION_VERSION, legacyId);
+      fileDatabase.prepare("UPDATE artists SET category = 'Fotografia' WHERE id = (SELECT artist_id FROM artworks WHERE id = ?)").run(legacyId);
       fileDatabase.close();
 
       const reopened = createDatabase(filename);
@@ -99,10 +152,17 @@ describe('deterministic world and persistence', () => {
       expect(String(protectedArtwork.title)).toBe('Opera storica protetta');
       expect(String(protectedArtwork.image_scene)).toBe('');
       expect(Number(protectedArtwork.presentation_version)).toBe(1);
+      const legacy = reopened.prepare('SELECT * FROM artworks WHERE id = ?').get(legacyId) as Row;
+      expect(String(legacy.category)).toBe('Grafica');
+      expect(String(legacy.subcategory)).toBe('Studio fotografico su carta');
+      expect(String(legacy.image_scene)).toBe('documento');
+      expect(String(legacy.title)).toContain('studio su carta');
+      const museumCount = reopened.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'museum'").get(save.id) as Row;
+      expect(Number(museumCount.count)).toBe(240);
       const counts = reopened.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles, SUM(CASE WHEN presentation_version = ${ARTWORK_PRESENTATION_VERSION} AND image_scene <> '' THEN 1 ELSE 0 END) AS migrated FROM artworks WHERE save_id = ?`).get(save.id) as Row;
-      expect(Number(counts.total)).toBe(5000);
-      expect(Number(counts.unique_titles)).toBe(5000);
-      expect(Number(counts.migrated)).toBe(4990);
+      expect(Number(counts.total)).toBe(10240);
+      expect(Number(counts.unique_titles)).toBe(10235);
+      expect(Number(counts.migrated)).toBe(10230);
       reopened.close();
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -143,7 +203,7 @@ describe('deterministic world and persistence', () => {
       expect(dashboard.save.gameDate).toBe('2025-01-13');
       expect(dashboard.reports).toHaveLength(1);
       const valuations = reopened.prepare('SELECT COUNT(*) AS count FROM artwork_valuations WHERE save_id = ?').get(saveId) as Row;
-      expect(Number(valuations.count)).toBe(10000);
+      expect(Number(valuations.count)).toBe(20480);
       reopened.close();
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -159,6 +219,47 @@ describe('deterministic world and persistence', () => {
     const dashboard = getDashboard(database, save.id);
     expect(dashboard.metrics.debt).toBe(5000);
     expect(dashboard.metrics.netWorth).toBe(-5000);
+  });
+
+  it('generates deterministic theft and damage with concrete inventory consequences', () => {
+    const save = createGame(database, gameInput('incident-flow'));
+    const artworkId = `${save.id}-artwork-0`;
+    database.prepare("UPDATE artworks SET owner = 'player', availability = 'gallery', condition = 100, condition_status = 'ok', asking_price = NULL WHERE id = ?").run(artworkId);
+    const artwork = database.prepare('SELECT * FROM artworks WHERE id = ?').get(artworkId) as Row;
+    const local = localId(save.id, artworkId);
+    const valueFactor = Math.min(2.2, 0.55 + Number(artwork.current_value) / 180000);
+    const theftProbability = 0.0024 * valueFactor;
+    let theftSeed = '';
+    for (let nonce = 0; nonce < 10000 && !theftSeed; nonce += 1) {
+      const candidate = `theft-${nonce}`;
+      if (createRandom(`${candidate}:1:theft:${local}`)() < theftProbability) theftSeed = candidate;
+    }
+    database.prepare('UPDATE saves SET seed = ? WHERE id = ?').run(theftSeed, save.id);
+    const thefts = processIncidents(database, save.id, 1, '2025-01-13');
+    expect(thefts).toHaveLength(1);
+    expect(thefts[0].type).toBe('theft');
+    const stolen = database.prepare('SELECT * FROM artworks WHERE id = ?').get(artworkId) as Row;
+    expect(String(stolen.condition_status)).toBe('stolen');
+    expect(String(stolen.availability)).toBe('stolen');
+    expect(getDashboard(database, save.id).metrics.artworkCount).toBe(0);
+
+    database.prepare("UPDATE artworks SET availability = 'gallery', condition_status = 'ok', condition = 100 WHERE id = ?").run(artworkId);
+    let damageSeed = '';
+    for (let nonce = 0; nonce < 10000 && !damageSeed; nonce += 1) {
+      const candidate = `damage-${nonce}`;
+      const theftRoll = createRandom(`${candidate}:2:theft:${local}`)();
+      const damageRoll = createRandom(`${candidate}:2:damage:${local}`)();
+      if (theftRoll >= theftProbability && damageRoll < 0.006) damageSeed = candidate;
+    }
+    database.prepare('UPDATE saves SET seed = ? WHERE id = ?').run(damageSeed, save.id);
+    const damages = processIncidents(database, save.id, 2, '2025-01-20');
+    expect(damages).toHaveLength(1);
+    expect(damages[0].type).toBe('damage');
+    const damaged = database.prepare('SELECT * FROM artworks WHERE id = ?').get(artworkId) as Row;
+    expect(String(damaged.condition_status)).toBe('damaged');
+    expect(Number(damaged.condition)).toBeLessThan(100);
+    expect(Number(damaged.current_value)).toBeLessThan(Number(artwork.current_value));
+    expect(getDashboard(database, save.id).metrics.damagedArtworks).toBe(1);
   });
 
   it('uses stable random streams and calendar arithmetic', () => {

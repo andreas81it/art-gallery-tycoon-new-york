@@ -7,7 +7,7 @@ import { cx, initials } from '../lib/format';
 import { ArtworkCard } from './ArtworkCard';
 import { EmptyState, LoadingBlock, Pagination } from './ui';
 
-const CATEGORIES = ['Pittura', 'Scultura', 'Fotografia', 'Arte digitale', 'Grafica', 'Arte concettuale'];
+const CATEGORIES = ['Pittura', 'Scultura', 'Fotografia', 'Arte digitale', 'Grafica', 'Arte concettuale', 'Design e arti applicate'];
 
 export function CatalogPage({ dashboard, openArtwork }: GamePageProps) {
   const [tab, setTab] = useState<'all' | 'collection' | 'artists'>('all');

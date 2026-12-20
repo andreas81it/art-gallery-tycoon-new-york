@@ -15,6 +15,7 @@ const CatalogPage = lazy(() => import('./components/CatalogPage').then((module) 
 const MarketPage = lazy(() => import('./components/MarketPage').then((module) => ({ default: module.MarketPage })));
 const AuctionsPage = lazy(() => import('./components/AuctionsPage').then((module) => ({ default: module.AuctionsPage })));
 const ValuationsPage = lazy(() => import('./components/ValuationsPage').then((module) => ({ default: module.ValuationsPage })));
+const OperationsPage = lazy(() => import('./components/OperationsPage').then((module) => ({ default: module.OperationsPage })));
 const FinancePage = lazy(() => import('./components/FinancePage').then((module) => ({ default: module.FinancePage })));
 const NewsPage = lazy(() => import('./components/NewsPage').then((module) => ({ default: module.NewsPage })));
 const SettingsPage = lazy(() => import('./components/SettingsPage').then((module) => ({ default: module.SettingsPage })));
@@ -138,6 +139,7 @@ export default function App() {
       case 'market': return <MarketPage {...pageProps} />;
       case 'auctions': return <AuctionsPage {...pageProps} />;
       case 'valuations': return <ValuationsPage {...pageProps} />;
+      case 'operations': return <OperationsPage {...pageProps} />;
       case 'finance': return <FinancePage {...pageProps} />;
       case 'news': return <NewsPage {...pageProps} />;
       case 'settings': return <SettingsPage {...pageProps} onExit={exitToMenu} />;

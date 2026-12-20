@@ -7,7 +7,7 @@ import { formatMoney } from '../lib/format';
 import { ArtworkCard } from './ArtworkCard';
 import { EmptyState, LoadingBlock, Pagination } from './ui';
 
-const CATEGORIES = ['Pittura', 'Scultura', 'Fotografia', 'Arte digitale', 'Grafica', 'Arte concettuale'];
+const CATEGORIES = ['Pittura', 'Scultura', 'Fotografia', 'Arte digitale', 'Grafica', 'Arte concettuale', 'Design e arti applicate'];
 
 export function MarketPage({ dashboard, openArtwork }: GamePageProps) {
   const [result, setResult] = useState<Paginated<Artwork> | null>(null);

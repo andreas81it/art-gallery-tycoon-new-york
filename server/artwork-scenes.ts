@@ -520,4 +520,7 @@ export const SCENE_RENDERERS: Record<ArtworkScene, (context: SceneContext) => st
   concettuale: conceptual,
   generativo: generative,
   scultura: sculpture,
+  fotografia: conceptual,
+  design: stillLife,
+  documento: conceptual,
 };

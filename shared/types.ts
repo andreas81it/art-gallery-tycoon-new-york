@@ -1,4 +1,4 @@
-export type PageName = 'dashboard' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'finance' | 'news' | 'settings';
+export type PageName = 'dashboard' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'finance' | 'news' | 'settings';
 
 export interface SaveSummary {
   id: string;
@@ -112,10 +112,14 @@ export interface Artist {
   quotation: number;
   rarity: number;
   productivity: number;
+  isFictional: boolean;
+  sourceUrl: string | null;
+  license: string | null;
+  externalId: string | null;
   artworkCount?: number;
 }
 
-export type ArtworkScene = 'ritratto' | 'figura' | 'paesaggio' | 'citta' | 'interno' | 'natura-morta' | 'animale' | 'astratto' | 'concettuale' | 'generativo' | 'scultura';
+export type ArtworkScene = 'ritratto' | 'figura' | 'paesaggio' | 'citta' | 'interno' | 'natura-morta' | 'animale' | 'astratto' | 'concettuale' | 'generativo' | 'scultura' | 'fotografia' | 'design' | 'documento';
 
 export const ARTWORK_SCENE_LABELS: Record<ArtworkScene, string> = {
   ritratto: 'Ritratto',
@@ -129,7 +133,12 @@ export const ARTWORK_SCENE_LABELS: Record<ArtworkScene, string> = {
   concettuale: 'Lavoro concettuale',
   generativo: 'Sistema generativo',
   scultura: 'Scultura',
+  fotografia: 'Fotografia documentaria',
+  design: 'Design e oggetto',
+  documento: 'Documento museale',
 };
+
+export type ArtworkConditionStatus = 'ok' | 'damaged' | 'under_restoration' | 'stolen';
 
 export interface Artwork {
   id: string;
@@ -137,6 +146,8 @@ export interface Artwork {
   artistName: string;
   title: string;
   year: number;
+  dateLabel: string | null;
+  dimensionsLabel: string | null;
   category: string;
   subcategory: string;
   movement: string;
@@ -149,15 +160,26 @@ export interface Artwork {
   authenticity: string;
   provenance: string;
   condition: number;
+  conditionStatus: ArtworkConditionStatus;
+  damageNotes: string;
+  restorationWeek: number | null;
+  theftWeek: number | null;
+  recoveryWeek: number | null;
   currentValue: number;
   historicalValue: number;
   purchasePrice: number | null;
   askingPrice: number | null;
   owner: string;
   location: string;
-  availability: 'market' | 'collection' | 'gallery' | 'auction' | 'museum';
+  availability: 'market' | 'collection' | 'gallery' | 'auction' | 'museum' | 'restoration' | 'stolen';
   imageSeed: number;
   imageScene: ArtworkScene;
+  imageMode: 'procedural' | 'museum';
+  assetPath: string | null;
+  sourceUrl: string | null;
+  license: string | null;
+  externalId: string | null;
+  artistFictional: boolean;
   presentationVersion: number;
   createdWeek: number;
 }
@@ -167,6 +189,58 @@ export interface ArtworkPlacement {
   room: GalleryRoom;
   floor: GalleryFloor;
   slot: number;
+}
+
+export type EmployeeStatus = 'candidate' | 'active' | 'dismissed' | 'resigned';
+
+export interface Employee {
+  id: string;
+  name: string;
+  role: string;
+  biography: string;
+  experience: number;
+  skill: number;
+  reliability: number;
+  salary: number;
+  hiringCost: number;
+  morale: number;
+  status: EmployeeStatus;
+  hiredWeek: number | null;
+}
+
+export interface StaffResponse {
+  candidates: Employee[];
+  employees: Employee[];
+}
+
+export type InstallationKind = 'area' | 'security' | 'conservation' | 'lighting' | 'media' | 'service';
+
+export interface InstallationDefinition {
+  key: string;
+  name: string;
+  kind: InstallationKind;
+  description: string;
+  cost: number;
+  monthlyCost: number;
+  effectLabel: string;
+  theftReduction: number;
+  damageReduction: number;
+  salesBonus: number;
+  serviceWeekly: number;
+  reputationBonus: number;
+  restorationDiscount: number;
+}
+
+export interface GalleryInstallation extends InstallationDefinition {
+  id: string;
+  playerPropertyId: string;
+  installedWeek: number;
+  active: boolean;
+}
+
+export interface InstallationResponse {
+  catalog: InstallationDefinition[];
+  installed: GalleryInstallation[];
 }
 
 export interface Auction {
@@ -218,8 +292,11 @@ export interface WeeklyReport {
   startingCash: number;
   endingCash: number;
   salesRevenue: number;
+  servicesRevenue: number;
   purchaseCosts: number;
   operatingCosts: number;
+  incidentsCount: number;
+  restorationsCount: number;
   salesCount: number;
   purchasesCount: number;
   averageMarketChange: number;
@@ -238,6 +315,11 @@ export interface DashboardData {
     netWorth: number;
     weeklyCashFlow: number;
     monthlyObligations: number;
+    staffCount: number;
+    activeInstallations: number;
+    securityScore: number;
+    damagedArtworks: number;
+    stolenArtworks: number;
   };
   reputation: {
     commercial: number;

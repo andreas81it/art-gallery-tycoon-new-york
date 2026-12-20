@@ -6,6 +6,8 @@ import { addWeeks, localId, type Row } from './db.js';
 import { CATEGORIES } from './content.js';
 import { clamp, money } from './format.js';
 import { mapReport } from './mappers.js';
+import { completeRestorations, processIncidents } from './conservation.js';
+import { getOperationalEffects } from './operations.js';
 
 export function insertTransaction(
   database: DatabaseSync,
@@ -66,11 +68,23 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   const startingCash = Number(save.cash);
   let cash = startingCash;
   let salesRevenue = 0;
+  let servicesRevenue = 0;
   let purchaseCosts = 0;
   let operatingCosts = 0;
   let salesCount = 0;
   let purchasesCount = 0;
   const headlines: string[] = [];
+  const effects = getOperationalEffects(database, saveId);
+  const completedRestorations = completeRestorations(database, saveId, week);
+  for (const artwork of completedRestorations) {
+    headlines.push(`Restauro completato: ${artwork.title}`);
+    insertNews(database, saveId, week, gameDate, 'Conservazione', `Restauro completato: ${artwork.title}`, `L’opera torna disponibile in galleria con condizione ${artwork.restored_condition}/100.`, 'positive');
+  }
+  if (effects.serviceWeekly > 0) {
+    servicesRevenue = effects.serviceWeekly;
+    cash += servicesRevenue;
+    insertTransaction(database, saveId, week, gameDate, 'services', servicesRevenue, 'Visitatori ed eventi', 'Ricavi da caffè, area VIP, spazio eventi e servizi digitali');
+  }
 
   const categoryChanges = new Map<string, number>();
   const indexUpdate = database.prepare(`
@@ -129,23 +143,49 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     artistUpdate.run(roundMoney(reputation), roundMoney(popularity), 1 + (reputation - artist.reputation) / 500, artistId, saveId);
   }
 
+  const incidents = processIncidents(database, saveId, week, gameDate);
+  for (const incident of incidents) {
+    const isTheft = incident.type === 'theft';
+    headlines.push(`${isTheft ? 'Furto' : 'Danno'}: ${incident.title}`);
+    insertNews(
+      database, saveId, week, gameDate, 'Sicurezza',
+      `${isTheft ? 'Furto' : 'Danno'} — ${incident.title}`,
+      isTheft
+        ? 'L’opera è registrata come rubata, non è vendibile e costituisce un rischio reputazionale. Dalla scheda conservativa puoi finanziare un recupero.'
+        : `Condizione scesa a ${incident.condition}/100 e valore aggiornato a ${money(incident.value)}. L’opera può ora essere restaurata.`,
+      'negative',
+    );
+  }
+
   if (week % 4 === 0) {
     const obligations = database.prepare(`
       SELECT COALESCE(SUM(pp.monthly_obligation + p.monthly_cost), 0) AS total
       FROM player_properties pp JOIN properties p ON p.id = pp.property_id
       WHERE pp.save_id = ?
     `).get(saveId) as Row;
-    operatingCosts = Number(obligations.total);
-    if (operatingCosts > 0) {
-      cash -= operatingCosts;
-      insertTransaction(database, saveId, week, gameDate, 'operating', -operatingCosts, 'Gestione immobili', 'Affitti, utenze e manutenzione mensile');
-      headlines.push(`Costi immobili: ${money(operatingCosts)}`);
+    const propertyCosts = Number(obligations.total);
+    operatingCosts = roundMoney(propertyCosts + effects.monthlySalaries + effects.monthlyInstallations);
+    if (propertyCosts > 0) {
+      cash -= propertyCosts;
+      insertTransaction(database, saveId, week, gameDate, 'operating', -propertyCosts, 'Gestione immobili', 'Affitti, utenze e manutenzione mensile');
+      headlines.push(`Costi immobili: ${money(propertyCosts)}`);
+    }
+    if (effects.monthlySalaries > 0) {
+      cash -= effects.monthlySalaries;
+      insertTransaction(database, saveId, week, gameDate, 'payroll', -effects.monthlySalaries, 'Personale', 'Stipendi mensili del team attivo');
+      headlines.push(`Stipendi: ${money(effects.monthlySalaries)}`);
+    }
+    if (effects.monthlyInstallations > 0) {
+      cash -= effects.monthlyInstallations;
+      insertTransaction(database, saveId, week, gameDate, 'operating', -effects.monthlyInstallations, 'Servizi e sicurezza', 'Manutenzione mensile di aree e installazioni attive');
+      headlines.push(`Installazioni: ${money(effects.monthlyInstallations)}`);
     }
   }
 
   const collectors = database.prepare('SELECT * FROM collectors WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[];
   const listings = database.prepare(`
-    SELECT * FROM artworks WHERE save_id = ? AND owner = 'player' AND availability = 'market' AND asking_price IS NOT NULL ORDER BY rowid
+    SELECT * FROM artworks WHERE save_id = ? AND owner = 'player' AND availability = 'market'
+      AND condition_status = 'ok' AND asking_price IS NOT NULL ORDER BY rowid
   `).all(saveId) as Row[];
   const reputationCommercial = Number(save.reputation_commercial);
 
@@ -155,7 +195,7 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     const value = Number(artwork.current_value);
     const ratio = askingPrice / Math.max(1, value);
     const baseProbability = ratio <= 1 ? 0.24 : ratio <= 1.2 ? 0.11 : ratio <= 1.5 ? 0.035 : 0.008;
-    const probability = baseProbability + reputationCommercial * 0.0008;
+    const probability = Math.min(0.88, baseProbability + reputationCommercial * 0.0008 + effects.salesBonus);
     if (random() > probability || collectors.length === 0) continue;
 
     const start = Math.floor(random() * collectors.length);
@@ -280,12 +320,14 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   }
 
   const averageMarketChange = artworkRows.length > 0 ? changeSum / artworkRows.length : 0;
-  const commercial = clamp(reputationCommercial + salesCount * 0.16, 0, 100);
-  const collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22, 0, 100);
+  const incidentPenalty = incidents.length * 0.55;
+  const commercial = clamp(reputationCommercial + salesCount * 0.16 + effects.reputationBonus - incidentPenalty, 0, 100);
+  const collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22 + effects.reputationBonus * 0.5 - incidentPenalty, 0, 100);
+  const artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
   database.prepare(`
     UPDATE saves SET week = ?, game_date = ?, cash = ?, reputation_commercial = ?,
-      reputation_collectors = ?, updated_at = ? WHERE id = ?
-  `).run(week, gameDate, roundMoney(cash), roundMoney(commercial), roundMoney(collectorReputation), new Date().toISOString(), saveId);
+      reputation_collectors = ?, reputation_artistic = ?, updated_at = ? WHERE id = ?
+  `).run(week, gameDate, roundMoney(cash), roundMoney(commercial), roundMoney(collectorReputation), roundMoney(artisticReputation), new Date().toISOString(), saveId);
 
   const marketHeadline = `Indice d’arte ${averageMarketChange >= 0 ? 'in crescita' : 'in calo'} del ${Math.abs(averageMarketChange).toFixed(2)}%`;
   if (headlines.length === 0) headlines.push(marketHeadline);
@@ -298,13 +340,14 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   const reportId = randomUUID();
   database.prepare(`
     INSERT INTO weekly_reports (
-      id, save_id, week, game_date, starting_cash, ending_cash, sales_revenue,
-      purchase_costs, operating_costs, sales_count, purchases_count, average_market_change, headlines
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, save_id, week, game_date, starting_cash, ending_cash, sales_revenue, services_revenue,
+      purchase_costs, operating_costs, incidents_count, restorations_count,
+      sales_count, purchases_count, average_market_change, headlines
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    reportId, saveId, week, gameDate, startingCash, roundMoney(cash), roundMoney(salesRevenue),
-    roundMoney(purchaseCosts), roundMoney(operatingCosts), salesCount, purchasesCount,
-    roundMoney(averageMarketChange), JSON.stringify(headlines),
+    reportId, saveId, week, gameDate, startingCash, roundMoney(cash), roundMoney(salesRevenue), roundMoney(servicesRevenue),
+    roundMoney(purchaseCosts), roundMoney(operatingCosts), incidents.length, completedRestorations.length,
+    salesCount, purchasesCount, roundMoney(averageMarketChange), JSON.stringify(headlines),
   );
   const report = database.prepare('SELECT * FROM weekly_reports WHERE id = ?').get(reportId) as Row;
   return mapReport(report);
