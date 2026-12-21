@@ -31,10 +31,13 @@ export function findArtworkSlot(
   playerPropertyId: string,
   floorLevel: number,
   excludedArtworkId?: string,
+  roomId?: string,
 ): ArtworkSlot | null {
   const floor = database.prepare('SELECT * FROM gallery_floors WHERE save_id = ? AND player_property_id = ? AND level = ?').get(saveId, playerPropertyId, floorLevel) as Row | undefined;
   if (!floor) return null;
-  const rooms = database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position').all(floor.id, saveId) as Row[];
+  const rooms = (roomId
+    ? database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? AND id = ? AND player_property_id = ? ORDER BY position').all(floor.id, saveId, roomId, playerPropertyId)
+    : database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position').all(floor.id, saveId)) as Row[];
   for (const room of rooms) {
     const capacity = effectiveRoomCapacity(database, room);
     if (capacity <= 0) continue;
@@ -54,11 +57,16 @@ export function assignArtworkToFloor(
   artworkId: string,
   floorLevel: number,
   week: number,
+  roomId?: string,
 ): ArtworkSlot {
   const floorExists = database.prepare('SELECT 1 AS present FROM gallery_floors WHERE save_id = ? AND player_property_id = ? AND level = ?').get(saveId, playerPropertyId, floorLevel);
   if (!floorExists) throw new Error('FLOOR_NOT_FOUND');
-  const slot = findArtworkSlot(database, saveId, playerPropertyId, floorLevel, artworkId);
-  if (!slot) throw new Error('NO_CAPACITY');
+  if (roomId) {
+    const roomExists = database.prepare('SELECT 1 AS present FROM gallery_rooms WHERE id = ? AND save_id = ? AND player_property_id = ?').get(roomId, saveId, playerPropertyId);
+    if (!roomExists) throw new Error('ROOM_NOT_FOUND');
+  }
+  const slot = findArtworkSlot(database, saveId, playerPropertyId, floorLevel, artworkId, roomId);
+  if (!slot) throw new Error(roomId ? 'ROOM_FULL' : 'NO_CAPACITY');
   database.prepare(`
     INSERT INTO artwork_placements (artwork_id, save_id, player_property_id, floor_id, room_id, slot, updated_week)
     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -68,11 +76,28 @@ export function assignArtworkToFloor(
   return slot;
 }
 
+export function removeArtworkPlacement(database: DatabaseSync, saveId: string, artworkId: string): boolean {
+  const result = database.prepare('DELETE FROM artwork_placements WHERE artwork_id = ? AND save_id = ?').run(artworkId, saveId);
+  return result.changes > 0;
+}
+
+function removeOrphanPlacements(database: DatabaseSync, saveId: string, playerPropertyId: string): void {
+  database.prepare(`
+    DELETE FROM artwork_placements
+    WHERE save_id = ? AND player_property_id = ? AND (
+      NOT EXISTS (SELECT 1 FROM gallery_rooms r WHERE r.id = artwork_placements.room_id AND r.player_property_id = artwork_placements.player_property_id)
+      OR NOT EXISTS (SELECT 1 FROM gallery_floors f WHERE f.id = artwork_placements.floor_id AND f.player_property_id = artwork_placements.player_property_id)
+      OR NOT EXISTS (SELECT 1 FROM artworks a WHERE a.id = artwork_placements.artwork_id AND a.save_id = artwork_placements.save_id)
+    )
+  `).run(saveId, playerPropertyId);
+}
+
 export function ensureArtworkPlacements(database: DatabaseSync, saveId: string, playerPropertyId: string, week: number): void {
+  removeOrphanPlacements(database, saveId, playerPropertyId);
   const floors = database.prepare('SELECT level FROM gallery_floors WHERE save_id = ? AND player_property_id = ? ORDER BY level').all(saveId, playerPropertyId) as Row[];
   const artworks = database.prepare(`
     SELECT a.id FROM artworks a WHERE a.save_id = ? AND a.owner = 'player' AND a.availability = 'gallery'
-      AND a.condition_status IN ('ok', 'damaged')
+      AND a.condition_status IN ('ok', 'damaged') AND a.auto_place = 1
       AND NOT EXISTS (SELECT 1 FROM artwork_placements ap WHERE ap.artwork_id = a.id)
     ORDER BY a.rowid LIMIT 48
   `).all(saveId) as Row[];
@@ -121,10 +146,14 @@ export function assignInstallationToFloor(
   installationId: string,
   definition: InstallationDefinition,
   floorLevel: number,
+  roomId?: string,
 ): InstallationSpot {
   const floor = database.prepare('SELECT * FROM gallery_floors WHERE save_id = ? AND player_property_id = ? AND level = ?').get(saveId, playerPropertyId, floorLevel) as Row | undefined;
   if (!floor) throw new Error('FLOOR_NOT_FOUND');
-  const rooms = database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position').all(floor.id, saveId) as Row[];
+  const rooms = (roomId
+    ? database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? AND id = ? AND player_property_id = ? ORDER BY position').all(floor.id, saveId, roomId, playerPropertyId)
+    : database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position').all(floor.id, saveId)) as Row[];
+  if (roomId && rooms.length === 0) throw new Error('ROOM_NOT_FOUND');
   const preference = ['events', 'vip', 'reception', 'exhibition', 'media', 'office', 'meeting', 'storage', 'archive', 'restoration'];
   rooms.sort((a, b) => preference.indexOf(String(a.type)) - preference.indexOf(String(b.type)) || Number(a.position) - Number(b.position));
   for (const room of rooms) {
@@ -134,7 +163,33 @@ export function assignInstallationToFloor(
     const spot = findSpotInRoom(database, room, definition, installationId);
     if (spot) return { floor, room, ...spot };
   }
-  throw new Error('NO_SPACE');
+  throw new Error(roomId ? 'ROOM_FULL' : 'NO_SPACE');
+}
+
+export function repairInstallationPlacements(database: DatabaseSync, saveId: string): void {
+  const orphaned = database.prepare(`
+    SELECT i.* FROM gallery_installations i
+    WHERE i.save_id = ? AND (
+      i.floor_id IS NULL OR i.room_id IS NULL
+      OR NOT EXISTS (SELECT 1 FROM gallery_floors f WHERE f.id = i.floor_id AND f.player_property_id = i.player_property_id)
+      OR NOT EXISTS (SELECT 1 FROM gallery_rooms r WHERE r.id = i.room_id AND r.player_property_id = i.player_property_id)
+    )
+  `).all(saveId) as Row[];
+  for (const installation of orphaned) {
+    const definition = INSTALLATION_CATALOG.find((item) => item.key === installation.catalog_key);
+    if (!definition) continue;
+    const floors = database.prepare('SELECT level FROM gallery_floors WHERE save_id = ? AND player_property_id = ? ORDER BY level').all(saveId, String(installation.player_property_id)) as Row[];
+    for (const floor of floors) {
+      try {
+        const spot = assignInstallationToFloor(database, saveId, String(installation.player_property_id), String(installation.id), definition, Number(floor.level));
+        saveInstallationSpot(database, String(installation.id), definition, spot);
+        break;
+      } catch (error) {
+        if (error instanceof Error && (error.message === 'NO_SPACE' || error.message === 'ROOM_FULL')) continue;
+        throw error;
+      }
+    }
+  }
 }
 
 export function saveInstallationSpot(

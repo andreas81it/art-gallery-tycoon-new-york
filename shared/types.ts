@@ -146,6 +146,19 @@ export const ARTWORK_SCENE_LABELS: Record<ArtworkScene, string> = {
 
 export type ArtworkConditionStatus = 'ok' | 'damaged' | 'under_restoration' | 'stolen';
 
+export const PRINT_CATEGORY = 'Serigrafie e litografie';
+
+export const ARTWORK_CATEGORIES = [
+  'Pittura',
+  'Scultura',
+  'Fotografia',
+  'Arte digitale',
+  'Grafica',
+  'Arte concettuale',
+  'Design e arti applicate',
+  PRINT_CATEGORY,
+] as const;
+
 export interface Artwork {
   id: string;
   artistId: string;
@@ -163,6 +176,8 @@ export interface Artwork {
   height: number;
   materials: string;
   edition: string;
+  editionSize: number | null;
+  editionNumber: number | null;
   authenticity: string;
   provenance: string;
   condition: number;

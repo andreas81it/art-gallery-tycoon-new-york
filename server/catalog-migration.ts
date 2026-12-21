@@ -3,6 +3,8 @@ import { ARTWORK_PRESENTATION_VERSION } from './artwork-presentation.js';
 import { CATEGORIES } from './content.js';
 import type { Row } from './db.js';
 import { importMuseumCollection } from './museum-collection.js';
+import { repairInstallationPlacements } from './spatial.js';
+import { seedPrintEditions } from './print-editions.js';
 
 export function migrateCatalogExtensions(database: DatabaseSync): void {
   database.exec('BEGIN IMMEDIATE');
@@ -46,6 +48,8 @@ export function migrateCatalogExtensions(database: DatabaseSync): void {
     for (const save of saves) {
       for (const category of CATEGORIES) indexStatement.run(save.id, category.name, Number(save.week));
       importMuseumCollection(database, String(save.id));
+      seedPrintEditions(database, String(save.id));
+      repairInstallationPlacements(database, String(save.id));
     }
     database.exec('COMMIT');
   } catch (error) {

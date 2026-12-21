@@ -87,7 +87,8 @@ export const api = {
   properties: (saveId: string) => request<Property[]>(`/api/saves/${saveId}/properties`),
   acquireProperty: (saveId: string, propertyId: string, mode: 'purchase' | 'rent') => request<DashboardData>(`/api/saves/${saveId}/properties/${propertyId}/acquire`, { method: 'POST', body: { mode } }),
   galleryPlan: (saveId: string, playerPropertyId: string) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/plan`),
-  moveArtwork: (saveId: string, playerPropertyId: string, artworkId: string, floorLevel: number) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/placements/${artworkId}`, { method: 'PUT', body: { floorLevel } }),
+  moveArtwork: (saveId: string, playerPropertyId: string, artworkId: string, floorLevel: number, roomId?: string) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/placements/${artworkId}`, { method: 'PUT', body: { floorLevel, roomId } }),
+  unplaceArtwork: (saveId: string, playerPropertyId: string, artworkId: string) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/placements/${artworkId}`, { method: 'DELETE' }),
   updateSchedule: (saveId: string, playerPropertyId: string, input: { openDays: number[]; openTime: string; closeTime: string; ticketPrice: number }) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/schedule`, { method: 'PATCH', body: input }),
   artworks: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artwork>>(`/api/saves/${saveId}/artworks${query(parameters)}`),
   artwork: (saveId: string, artworkId: string) => request<ArtworkDetail>(`/api/saves/${saveId}/artworks/${artworkId}`),
@@ -103,7 +104,7 @@ export const api = {
   installations: (saveId: string) => request<InstallationResponse>(`/api/saves/${saveId}/installations`),
   install: (saveId: string, playerPropertyId: string, catalogKey: string, floorLevel: number) => request<InstallationMutation>(`/api/saves/${saveId}/installations`, { method: 'POST', body: { playerPropertyId, catalogKey, floorLevel } }),
   setInstallationActive: (saveId: string, installationId: string, active: boolean) => request<InstallationMutation>(`/api/saves/${saveId}/installations/${installationId}`, { method: 'PATCH', body: { active } }),
-  setInstallationFloor: (saveId: string, installationId: string, floorLevel: number) => request<InstallationMutation>(`/api/saves/${saveId}/installations/${installationId}`, { method: 'PATCH', body: { floorLevel } }),
+  setInstallationFloor: (saveId: string, installationId: string, floorLevel: number, roomId?: string) => request<InstallationMutation>(`/api/saves/${saveId}/installations/${installationId}`, { method: 'PATCH', body: { floorLevel, roomId } }),
   conservation: (saveId: string) => request<ConservationData>(`/api/saves/${saveId}/conservation`),
   restoreArtwork: (saveId: string, artworkId: string) => request<ConservationMutation>(`/api/saves/${saveId}/artworks/${artworkId}/restore`, { method: 'POST' }),
   recoverArtwork: (saveId: string, artworkId: string) => request<RecoveryMutation>(`/api/saves/${saveId}/artworks/${artworkId}/recover`, { method: 'POST' }),
@@ -114,7 +115,7 @@ export const api = {
   transactions: (saveId: string, page: number) => request<Paginated<Transaction>>(`/api/saves/${saveId}/transactions${query({ page, pageSize: 24 })}`),
   news: (saveId: string, page: number) => request<Paginated<NewsEvent>>(`/api/saves/${saveId}/news${query({ page, pageSize: 24 })}`),
   artworkImage: (saveId: string, artworkId: string) => `/api/saves/${saveId}/artworks/${artworkId}/image`,
-  artworkAsset: (saveId: string, artwork: Artwork) => artwork.imageMode === 'museum' && artwork.assetPath ? `/museum/${artwork.assetPath}` : `/api/saves/${saveId}/artworks/${artwork.id}/image`,
+  artworkAsset: (saveId: string, artwork: Artwork) => `/api/saves/${saveId}/artworks/${artwork.id}/image`,
   downloadBackup: async (saveId: string) => {
     const response = await fetch(`/api/saves/${saveId}/backup`);
     if (!response.ok) throw new Error('Backup non riuscito');

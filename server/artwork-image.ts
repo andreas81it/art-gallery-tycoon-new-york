@@ -4,7 +4,8 @@ import { commonDefs, createSceneContext, escapeXml, group, renderFinish } from '
 import { SCENE_RENDERERS } from './artwork-scenes.js';
 
 export function artworkImageSvg(artwork: Artwork): string {
-  const scene = artwork.imageScene || selectArtworkScene(artwork);
+  const requested = artwork.imageScene || selectArtworkScene(artwork);
+  const scene = SCENE_RENDERERS[requested] ? requested : 'documento';
   const context = createSceneContext(artwork, scene);
   const rendered = SCENE_RENDERERS[scene](context);
   const textured = context.style.rough && scene !== 'concettuale' && scene !== 'generativo'

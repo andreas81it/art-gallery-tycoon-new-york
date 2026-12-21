@@ -378,6 +378,9 @@ export function initializeSchema(database: DatabaseSync): void {
     ['restoration_week', 'INTEGER'],
     ['theft_week', 'INTEGER'],
     ['recovery_week', 'INTEGER'],
+    ['edition_size', 'INTEGER'],
+    ['edition_number', 'INTEGER'],
+    ['auto_place', 'INTEGER NOT NULL DEFAULT 1'],
   ];
   artworkColumns.forEach(([name, definition]) => ensureColumn(database, 'artworks', name, definition));
   const playerPropertyColumns: [string, string][] = [

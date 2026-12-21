@@ -24,7 +24,7 @@ import { artworkImageSvg } from './artwork-image.js';
 import { createPropertyPlan, getGalleryPlan } from './gallery-plan.js';
 import { getInstallations, getStaff, INSTALLATION_CATALOG } from './operations.js';
 import { attemptRecovery, getConservation, getRestorationQuote } from './conservation.js';
-import { assignArtworkToFloor, assignInstallationToFloor, saveInstallationSpot } from './spatial.js';
+import { assignArtworkToFloor, assignInstallationToFloor, removeArtworkPlacement, saveInstallationSpot } from './spatial.js';
 import { eventQuoteForProperty, listEvents, mapEvent } from './events.js';
 
 class ApiError extends Error {
@@ -233,6 +233,7 @@ export function createApp(database: DatabaseSync) {
     const playerPropertyId = request.params.playerPropertyId;
     const artworkId = request.params.artworkId;
     const floorLevel = Number(request.body?.floorLevel);
+    const roomId = request.body?.roomId === undefined || request.body?.roomId === null || request.body?.roomId === '' ? undefined : String(request.body.roomId);
     if (!Number.isInteger(floorLevel) || floorLevel < 0) throw new ApiError(400, 'Piano di destinazione non valido');
     transaction(database, () => {
       const save = requireSave(database, saveId);
@@ -245,12 +246,32 @@ export function createApp(database: DatabaseSync) {
       }
       createPropertyPlan(database, saveId, playerPropertyId);
       try {
-        assignArtworkToFloor(database, saveId, playerPropertyId, artworkId, floorLevel, Number(save.week));
+        assignArtworkToFloor(database, saveId, playerPropertyId, artworkId, floorLevel, Number(save.week), roomId);
+        database.prepare('UPDATE artworks SET auto_place = 1 WHERE id = ? AND save_id = ?').run(artworkId, saveId);
       } catch (error) {
         if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
+        if (error instanceof Error && error.message === 'ROOM_NOT_FOUND') throw new ApiError(404, 'Sala non trovata nel piano scelto');
+        if (error instanceof Error && error.message === 'ROOM_FULL') throw new ApiError(409, 'La sala scelta non ha slot liberi: seleziona un’altra sala o libera un opera');
         if (error instanceof Error && error.message === 'NO_CAPACITY') throw new ApiError(409, 'Il piano scelto non ha slot liberi: sposta un’opera o riduci gli ingombri');
         throw error;
       }
+    });
+    response.json(getGalleryPlan(database, saveId, playerPropertyId));
+  });
+
+  app.delete('/api/saves/:saveId/properties/:playerPropertyId/placements/:artworkId', (request, response) => {
+    const saveId = request.params.saveId;
+    const playerPropertyId = request.params.playerPropertyId;
+    const artworkId = request.params.artworkId;
+    transaction(database, () => {
+      requireSave(database, saveId);
+      const property = database.prepare('SELECT id FROM player_properties WHERE id = ? AND save_id = ?').get(playerPropertyId, saveId);
+      if (!property) throw new ApiError(404, 'Sede non trovata');
+      const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
+      if (!artwork) throw new ApiError(404, 'Opera non trovata');
+      if (artwork.owner !== 'player') throw new ApiError(409, 'Solo le tue opere possono essere rimosse dall’allestimento');
+      removeArtworkPlacement(database, saveId, artworkId);
+      database.prepare('UPDATE artworks SET auto_place = 0 WHERE id = ? AND save_id = ?').run(artworkId, saveId);
     });
     response.json(getGalleryPlan(database, saveId, playerPropertyId));
   });
@@ -342,7 +363,7 @@ export function createApp(database: DatabaseSync) {
           return;
         }
       }
-      throw new ApiError(404, 'Immagine museale non trovata');
+      response.set('X-Artwork-Image-Fallback', 'museum-asset-missing');
     }
     response.set('Content-Type', 'image/svg+xml; charset=utf-8');
     response.send(artworkImageSvg(artwork));
@@ -593,14 +614,17 @@ export function createApp(database: DatabaseSync) {
       }
       if (request.body?.floorLevel !== undefined) {
         const floorLevel = Number(request.body.floorLevel);
+        const roomId = request.body?.roomId === undefined || request.body?.roomId === null || request.body?.roomId === '' ? undefined : String(request.body.roomId);
         const definition = INSTALLATION_CATALOG.find((item) => item.key === installation.catalog_key);
         if (!definition || !Number.isInteger(floorLevel) || floorLevel < 0) throw new ApiError(400, 'Piano di installazione non valido');
         createPropertyPlan(database, saveId, String(installation.player_property_id));
         try {
-          const spot = assignInstallationToFloor(database, saveId, String(installation.player_property_id), installationId, definition, floorLevel);
+          const spot = assignInstallationToFloor(database, saveId, String(installation.player_property_id), installationId, definition, floorLevel, roomId);
           saveInstallationSpot(database, installationId, definition, spot);
         } catch (error) {
           if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
+          if (error instanceof Error && error.message === 'ROOM_NOT_FOUND') throw new ApiError(404, 'Sala non trovata nel piano scelto');
+          if (error instanceof Error && error.message === 'ROOM_FULL') throw new ApiError(409, 'Spazio insufficiente nella sala scelta: seleziona un’altra sala');
           if (error instanceof Error && error.message === 'NO_SPACE') throw new ApiError(409, 'Spazio insufficiente nel piano scelto');
           throw error;
         }

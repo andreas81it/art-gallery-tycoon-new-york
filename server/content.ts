@@ -1,3 +1,5 @@
+import { PRINT_CATEGORY } from '../shared/types.js';
+
 export const CATEGORIES = [
   { name: 'Pittura', techniques: ['Olio su tela', 'Acrilico su tela', 'Tecnica mista', 'Acquerello su carta'], materials: ['Pigmenti e lino', 'Acrilico e tela di lino', 'Pigmenti minerali'] },
   { name: 'Scultura', techniques: ['Bronzo patinato', 'Marmo scolpito', 'Resina e metallo', 'Ceramica smaltata'], materials: ['Bronzo', 'Marmo di Carrara', 'Acciaio e resina', 'Gres smaltato'] },
@@ -6,6 +8,7 @@ export const CATEGORIES = [
   { name: 'Grafica', techniques: ['Serigrafia', 'Litografia', 'Acquaforte', 'Xilografia'], materials: ['Inchiostri su carta', 'Carta da incisione', 'Matrice e inchiostro'] },
   { name: 'Arte concettuale', techniques: ['Assemblage', 'Installazione', 'Performance documentata', 'Arte relazionale'], materials: ['Oggetti recuperati e legno', 'Materiali misti', 'Documentazione e archivio'] },
   { name: 'Design e arti applicate', techniques: ['Design da collezione', 'Ceramica artistica', 'Vetro artistico', 'Gioielleria d’autore', 'Arazzo contemporaneo'], materials: ['Legno e ottone', 'Gres e smalto', 'Vetro soffiato', 'Fibra tessile e lana'] },
+  { name: PRINT_CATEGORY, techniques: ['Serigrafia', 'Litografia'], materials: ['Inchiostri su carta da serigrafia', 'Carta velina e inchiostro litografico', 'Carta cotone e pigmenti'] },
 ] as const;
 
 export const THEMES = [

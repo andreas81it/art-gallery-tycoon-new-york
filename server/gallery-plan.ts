@@ -4,7 +4,7 @@ import { createRandom, pick } from '../shared/rng.js';
 import type { Row } from './db.js';
 import { mapArtwork, mapProperty } from './mappers.js';
 import { getInstallations, scheduleFromRow } from './operations.js';
-import { effectiveRoomCapacity, ensureArtworkPlacements } from './spatial.js';
+import { effectiveRoomCapacity, ensureArtworkPlacements, repairInstallationPlacements } from './spatial.js';
 
 const ROOM_TYPES: GalleryRoomType[] = ['exhibition', 'exhibition', 'vip', 'office', 'storage', 'restoration', 'archive', 'events', 'media', 'meeting'];
 const ROOM_NAMES: Record<GalleryRoomType, string> = {
@@ -166,6 +166,7 @@ export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPro
   if (!record) return null;
   ensurePropertyPlan(database, saveId, playerPropertyId);
   const save = database.prepare('SELECT week FROM saves WHERE id = ?').get(saveId) as Row;
+  repairInstallationPlacements(database, saveId);
   ensureArtworkPlacements(database, saveId, playerPropertyId, Number(save.week));
   const floorRows = database.prepare(`
     SELECT * FROM gallery_floors WHERE save_id = ? AND player_property_id = ? ORDER BY level
