@@ -399,6 +399,26 @@ describe('game API', () => {
     expect(relocated.data.installations.installed.find((installation) => installation.id === alarm.id)?.roomId).toBe(anotherRoom.id);
   });
 
+  it('places player artworks held in collection and keeps unavailable ones blocked', async () => {
+    const save = await newSave('collection-placement');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=2`)).data.items;
+    for (const artwork of market) await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+
+    database.prepare("UPDATE artworks SET availability = 'collection' WHERE id = ?").run(market[0].id);
+    const moved = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[0].id}`, 'PUT', { floorLevel: 0 });
+    expect(moved.status).toBe(200);
+    expect(moved.data.placements.find((placement) => placement.artwork.id === market[0].id)).toBeDefined();
+    const collected = await request<{ artwork: Artwork }>(`/api/saves/${save.id}/artworks/${market[0].id}`);
+    expect(collected.data.artwork.availability).toBe('gallery');
+
+    database.prepare("UPDATE artworks SET availability = 'restoration', condition_status = 'under_restoration' WHERE id = ?").run(market[1].id);
+    const blocked = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[1].id}`, 'PUT', { floorLevel: 0 });
+    expect(blocked.status).toBe(409);
+  });
+
   it('serves a procedural fallback when a museum image asset is missing', async () => {
     const save = await newSave('image-fallback');
     const photograph = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?category=Fotografia&pageSize=1`)).data.items[0];
