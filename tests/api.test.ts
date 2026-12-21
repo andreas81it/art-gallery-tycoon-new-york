@@ -9,6 +9,7 @@ import { advanceSimulation } from '../server/simulation';
 import { gameInput } from './helpers';
 import { createRandom } from '../shared/rng';
 import { defaultEventConfiguration } from '../shared/event-catalog';
+import { PRINT_EDITION_TOTAL } from '../server/print-editions';
 
 let database: DatabaseSync;
 let server: Server;
@@ -54,8 +55,8 @@ describe('game API', () => {
     const first = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=1&pageSize=24`);
     const second = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=2&pageSize=24`);
     expect(first.status).toBe(200);
-    expect(first.data.total).toBe(10240);
-    expect(first.data.totalPages).toBe(427);
+    expect(first.data.total).toBe(10240 + PRINT_EDITION_TOTAL);
+    expect(first.data.totalPages).toBe(Math.ceil((10240 + PRINT_EDITION_TOTAL) / 24));
     expect(first.data.items).toHaveLength(24);
     expect(first.data.items[0].id).not.toBe(second.data.items[0].id);
     const artists = await request<Paginated<unknown>>(`/api/saves/${save.id}/artists?pageSize=24`);
@@ -356,6 +357,60 @@ describe('game API', () => {
     expect(Number(placement.count)).toBe(0);
   });
 
+  it('places, moves and removes artworks in a chosen room and repairs unlocated installations', async () => {
+    const save = await newSave('room-placement-flow');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=2`)).data.items;
+    for (const artwork of market) await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    const initial = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(initial.data.placements).toHaveLength(2);
+
+    const targetRoom = initial.data.floors.flatMap((floor) => floor.rooms).find((room) => room.exhibitionCapacity > 0)!;
+    const targetFloor = initial.data.floors.find((floor) => floor.rooms.some((room) => room.id === targetRoom.id))!;
+    const moved = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[0].id}`, 'PUT', { floorLevel: targetFloor.level, roomId: targetRoom.id });
+    expect(moved.status).toBe(200);
+    expect(moved.data.placements.find((placement) => placement.artwork.id === market[0].id)?.room.id).toBe(targetRoom.id);
+
+    const missingRoom = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[0].id}`, 'PUT', { floorLevel: targetFloor.level, roomId: 'room-does-not-exist' });
+    expect(missingRoom.status).toBe(404);
+
+    const removed = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[0].id}`, 'DELETE');
+    expect(removed.status).toBe(200);
+    expect(removed.data.placements.find((placement) => placement.artwork.id === market[0].id)).toBeUndefined();
+    const replaced = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[0].id}`, 'PUT', { floorLevel: targetFloor.level, roomId: targetRoom.id });
+    expect(replaced.status).toBe(200);
+    expect(replaced.data.placements.find((placement) => placement.artwork.id === market[0].id)?.room.id).toBe(targetRoom.id);
+
+    database.prepare(`
+      INSERT INTO gallery_installations (id, save_id, player_property_id, catalog_key, name, kind, cost, monthly_cost, installed_week, active, floor_id, room_id)
+      VALUES (?, ?, ?, 'alarm', 'Antifurto legacy', 'security', 12000, 450, 0, 1, NULL, NULL)
+    `).run(`${save.id}-legacy-alarm`, save.id, playerPropertyId);
+    const repaired = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    const alarm = repaired.data.installations.find((installation) => installation.id === `${save.id}-legacy-alarm`)!;
+    expect(alarm.floorLevel).not.toBeNull();
+    expect(alarm.roomId).not.toBeNull();
+
+    const anotherRoom = repaired.data.floors.flatMap((floor) => floor.rooms).find((room) => room.id !== alarm.roomId)!;
+    const anotherFloor = repaired.data.floors.find((floor) => floor.rooms.some((room) => room.id === anotherRoom.id))!;
+    const relocated = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations/${alarm.id}`, 'PATCH', { floorLevel: anotherFloor.level, roomId: anotherRoom.id });
+    expect(relocated.status).toBe(200);
+    expect(relocated.data.installations.installed.find((installation) => installation.id === alarm.id)?.roomId).toBe(anotherRoom.id);
+  });
+
+  it('serves a procedural fallback when a museum image asset is missing', async () => {
+    const save = await newSave('image-fallback');
+    const photograph = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?category=Fotografia&pageSize=1`)).data.items[0];
+    database.prepare("UPDATE artworks SET asset_path = 'assets/missing-file.jpg' WHERE id = ?").run(photograph.id);
+    const response = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${photograph.id}/image`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('image/svg+xml');
+    expect(response.headers.get('x-artwork-image-fallback')).toBe('museum-asset-missing');
+    const body = await response.text();
+    expect(body).toContain('<svg');
+  });
+
   it('updates opening schedule, staffing costs, visitors and ticket revenue', async () => {
     const save = await newSave('schedule-flow');
     const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data[0];
@@ -464,7 +519,7 @@ describe('game API', () => {
     expect(settings.data.save.settings.quality).toBe('low');
     const backup = await request<{ data: { artworks: unknown[]; save: Row } }>(`/api/saves/${save.id}/backup`);
     expect(backup.status).toBe(200);
-    expect(backup.data.data.artworks).toHaveLength(10240);
+    expect(backup.data.data.artworks).toHaveLength(10240 + PRINT_EDITION_TOTAL);
     expect(backup.data.data.save.seed).toBe('backup-settings');
     const removed = await request(`/api/saves/${save.id}`, 'DELETE');
     expect(removed.status).toBe(204);

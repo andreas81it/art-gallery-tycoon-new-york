@@ -78,6 +78,8 @@ export function mapArtwork(row: Row): Artwork {
     height: Number(row.height),
     materials: String(row.materials),
     edition: String(row.edition),
+    editionSize: row.edition_size === null || row.edition_size === undefined ? null : Number(row.edition_size),
+    editionNumber: row.edition_number === null || row.edition_number === undefined ? null : Number(row.edition_number),
     authenticity: String(row.authenticity),
     provenance: String(row.provenance),
     condition: Number(row.condition),

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { NewGameInput, SaveSummary } from '../shared/types.js';
+import { PRINT_CATEGORY } from '../shared/types.js';
 import { createRandom, hashString, pick, randomInt, roundMoney } from '../shared/rng.js';
 import type { Row } from './db.js';
 import {
@@ -16,6 +17,7 @@ import {
 import { mapSave } from './mappers.js';
 import { ARTWORK_PRESENTATION_VERSION, reserveArtworkTitle, selectArtworkScene } from './artwork-presentation.js';
 import { importMuseumCollection } from './museum-collection.js';
+import { seedPrintEditions } from './print-editions.js';
 
 const CONDITIONS = ['Eccellente', 'Ottime', 'Buone', 'Da restaurare'];
 
@@ -53,6 +55,7 @@ export function createGame(database: DatabaseSync, input: NewGameInput): SaveSum
 
     seedWorld(database, id, input);
     importMuseumCollection(database, id);
+    seedPrintEditions(database, id);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');
@@ -66,7 +69,7 @@ export function createGame(database: DatabaseSync, input: NewGameInput): SaveSum
 function seedWorld(database: DatabaseSync, saveId: string, input: NewGameInput): void {
   const random = createRandom(`${input.seed}:world-v1`);
   const presentationRandom = createRandom(`${input.seed}:presentation-v2`);
-  const fictionCategories = CATEGORIES.filter((category) => !['Fotografia', 'Scultura'].includes(category.name));
+  const fictionCategories = CATEGORIES.filter((category) => !['Fotografia', 'Scultura', PRINT_CATEGORY].includes(category.name));
   const competitorNames = Array.from({ length: 40 }, (_, index) =>
     `${COMPETITOR_PREFIXES[index % COMPETITOR_PREFIXES.length]} ${index < 20 ? 'Gallery' : 'Editions'}`,
   );

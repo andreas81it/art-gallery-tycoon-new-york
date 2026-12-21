@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ArtworkScene } from '../shared/types.js';
+import { PRINT_CATEGORY } from '../shared/types.js';
 import { createRandom, pick } from '../shared/rng.js';
 import type { Row } from './db.js';
 
@@ -46,6 +47,10 @@ export function selectArtworkScene(input: Pick<ArtworkPresentationInput, 'imageS
   if (input.category === 'Scultura') return 'scultura';
   if (input.category === 'Fotografia') return 'fotografia';
   if (input.category === 'Design e arti applicate') return 'design';
+  if (input.category === PRINT_CATEGORY) {
+    const printRandom = createRandom(`${input.imageSeed}:scene:print`);
+    return pick(printRandom, ['astratto', 'figura', 'generativo', 'paesaggio', 'concettuale'] as ArtworkScene[]);
+  }
   const random = createRandom(`${input.imageSeed}:scene:v2`);
   const roll = random();
   if (input.category === 'Arte concettuale' && roll < 0.72) return 'concettuale';

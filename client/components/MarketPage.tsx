@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Info, Search, Store } from 'lucide-react';
 import type { Artwork, Paginated } from '../../shared/types';
+import { ARTWORK_CATEGORIES } from '../../shared/types';
 import type { GamePageProps } from '../lib/page';
 import { api } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { ArtworkCard } from './ArtworkCard';
 import { EmptyState, LoadingBlock, Pagination } from './ui';
 
-const CATEGORIES = ['Pittura', 'Scultura', 'Fotografia', 'Arte digitale', 'Grafica', 'Arte concettuale', 'Design e arti applicate'];
+const CATEGORIES = ARTWORK_CATEGORIES;
 
 export function MarketPage({ dashboard, openArtwork }: GamePageProps) {
   const [result, setResult] = useState<Paginated<Artwork> | null>(null);
