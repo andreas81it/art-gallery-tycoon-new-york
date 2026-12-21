@@ -41,6 +41,11 @@ export function migrateCatalogExtensions(database: DatabaseSync): void {
       artistUpdate.run(biography, artist.id);
     }
 
+    database.prepare(`UPDATE artworks SET condition_status = 'ok'
+      WHERE condition_status IS NULL OR condition_status NOT IN ('ok', 'damaged', 'under_restoration', 'stolen')`).run();
+    database.prepare(`UPDATE artworks SET availability = 'gallery'
+      WHERE owner = 'player' AND (availability IS NULL OR availability NOT IN ('gallery', 'collection', 'market', 'auction', 'restoration', 'stolen'))`).run();
+
     const saves = database.prepare('SELECT id, week FROM saves').all() as Row[];
     const indexStatement = database.prepare(`
       INSERT OR IGNORE INTO market_indices (save_id, category, week, value, change) VALUES (?, ?, ?, 100, 0)

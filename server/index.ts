@@ -241,13 +241,14 @@ export function createApp(database: DatabaseSync) {
       if (!property) throw new ApiError(404, 'Sede non trovata');
       const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
       if (!artwork) throw new ApiError(404, 'Opera non trovata');
-      if (artwork.owner !== 'player' || artwork.availability !== 'gallery' || !['ok', 'damaged'].includes(String(artwork.condition_status))) {
-        throw new ApiError(409, 'Solo le opere fisicamente presenti in galleria possono essere spostate');
+      const conditionStatus = String(artwork.condition_status ?? 'ok');
+      if (artwork.owner !== 'player' || !['gallery', 'collection'].includes(String(artwork.availability)) || !['ok', 'damaged'].includes(conditionStatus)) {
+        throw new ApiError(409, 'Solo le tue opere disponibili e integre possono essere collocate in galleria');
       }
       createPropertyPlan(database, saveId, playerPropertyId);
       try {
         assignArtworkToFloor(database, saveId, playerPropertyId, artworkId, floorLevel, Number(save.week), roomId);
-        database.prepare('UPDATE artworks SET auto_place = 1 WHERE id = ? AND save_id = ?').run(artworkId, saveId);
+        database.prepare("UPDATE artworks SET auto_place = 1, availability = 'gallery', location = ? WHERE id = ? AND save_id = ?").run(String(save.gallery_name), artworkId, saveId);
       } catch (error) {
         if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
         if (error instanceof Error && error.message === 'ROOM_NOT_FOUND') throw new ApiError(404, 'Sala non trovata nel piano scelto');
