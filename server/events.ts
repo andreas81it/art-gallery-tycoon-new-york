@@ -4,6 +4,7 @@ import { computeEventQuote } from '../shared/event-catalog.js';
 import { createRandom, roundMoney } from '../shared/rng.js';
 import type { Row } from './db.js';
 import { getOperationalEffects, getSecurityScore } from './operations.js';
+import { buildEventExperience, saveEventExperience } from './event-experience.js';
 
 export function eventQuoteForProperty(
   database: DatabaseSync,
@@ -80,6 +81,8 @@ export function completeScheduledEvents(database: DatabaseSync, saveId: string, 
     const reputationEffect = roundMoney(Number(row.reputation_effect) * (0.8 + random() * 0.4));
     const popularityEffect = roundMoney(Number(row.popularity_effect) * (0.8 + random() * 0.4));
     update.run(actualVisitors, revenue, reputationEffect, popularityEffect, row.id, saveId);
+    const experience = buildEventExperience(database, saveId, { ...row, status: 'completed', actual_visitors: actualVisitors, revenue }, week, { visitorsCount: actualVisitors, predicted: false });
+    saveEventExperience(database, saveId, experience, week);
     completed.push({
       id: String(row.id), title: String(row.title), actualVisitors, revenue,
       reputationEffect, popularityEffect, salesEffect: Number(row.sales_effect),

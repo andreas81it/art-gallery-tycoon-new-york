@@ -458,3 +458,78 @@ export interface SimulationResult {
   reports: WeeklyReport[];
   dashboard: DashboardData;
 }
+
+export interface EventArtworkInterest {
+  artworkId: string;
+  title: string;
+  artistName: string;
+  category: string;
+  visits: number;
+  avgSeconds: number;
+  interest: number;
+  satisfaction: number;
+}
+
+export interface EventCateringLine {
+  key: string;
+  label: string;
+  quality: string;
+  servings: number;
+  consumed: number;
+}
+
+export interface EventReport {
+  eventId: string;
+  title: string;
+  eventType: string;
+  eventTypeLabel: string;
+  week: number;
+  floorLevel: number;
+  status: string;
+  expectedVisitors: number;
+  actualVisitors: number;
+  ticketPrice: number;
+  revenue: number;
+  totalCost: number;
+  reputationEffect: number;
+  popularityEffect: number;
+  salesEffect: number;
+  satisfaction: number;
+  curators: number;
+  qualityScore: number;
+  catering: EventCateringLine[];
+  artworks: EventArtworkInterest[];
+  highlights: string[];
+}
+
+export interface EventSimulationVisitor {
+  id: number;
+  targetArtworkId: string | null;
+  buffet: boolean;
+  speed: number;
+  color: string;
+  phase: number;
+}
+
+export interface EventSimulation {
+  eventId: string;
+  title: string;
+  eventType: string;
+  week: number;
+  floorLevel: number;
+  predicted: boolean;
+  visitorsCount: number;
+  representedVisitors: number;
+  curators: number;
+  floor: { id: string; name: string; width: number; depth: number; height: number };
+  rooms: { id: string; name: string; x: number; z: number; width: number; depth: number; height: number; wallColor: string; floorColor: string; exhibitionCapacity: number; position: number }[];
+  artworks: { artworkId: string; title: string; artistName: string; category: string; roomId: string; slot: number; interest: number; visits: number; imageSeed: number; width: number; height: number }[];
+  visitors: EventSimulationVisitor[];
+  buffet: { roomId: string; items: { key: string; label: string; quality: string; count: number }[] } | null;
+  report: EventReport;
+}
+
+export interface EventExperience {
+  event: GalleryEvent;
+  simulation: EventSimulation;
+}

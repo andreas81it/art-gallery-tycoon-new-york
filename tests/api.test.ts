@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Artist, Artwork, Auction, DashboardData, EventQuote, GalleryEvent, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
+import type { Artist, Artwork, Auction, DashboardData, EventExperience, EventQuote, GalleryEvent, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
 import { createDatabase, type Row } from '../server/db';
 import { createApp } from '../server/index';
 import { advanceSimulation } from '../server/simulation';
@@ -559,6 +559,49 @@ describe('game API', () => {
     expect(simulation.data.reports[0].ticketRevenue).toBeCloseTo(simulation.data.reports[0].visitorsCount * 25, 2);
     expect(simulation.data.reports[0].servicesRevenue).toBeCloseTo(simulation.data.reports[0].ticketRevenue, 2);
     expect(Math.abs(simulation.data.reports[3].operatingCosts - expectedMonthly)).toBeLessThanOrEqual(0.02);
+  });
+
+  it('builds a 3D event experience with visitors, catering and artwork interest report', async () => {
+    const save = await newSave('event-experience-flow');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=6`)).data.items;
+    for (const artwork of market) await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+
+    const configuration = {
+      ...defaultEventConfiguration(0), title: 'Notte dei collezionisti', eventWeek: 1, floorLevel: 0, ticketPrice: 25,
+      foodType: 'finger', foodQuality: 'alta', wineType: 'entrambi', whiteWine: 'chardonnay', redWine: 'merlot', wineQuality: 'alta',
+      cocktailType: 'signature', cocktailQuality: 'alta', champagneType: 'brut', champagneQuality: 'media', softDrinkType: 'bio', softDrinkQuality: 'media',
+    };
+    const created = await request<{ event: GalleryEvent }>(`/api/saves/${save.id}/events`, 'POST', { playerPropertyId, configuration });
+    expect(created.status).toBe(201);
+    const eventId = created.data.event.id;
+
+    const preview = await request<EventExperience>(`/api/saves/${save.id}/events/${eventId}/experience`);
+    expect(preview.status).toBe(200);
+    expect(preview.data.simulation.predicted).toBe(true);
+    expect(preview.data.simulation.visitors.length).toBeGreaterThan(0);
+
+    await request<SimulationResult>(`/api/saves/${save.id}/simulate`, 'POST', { weeks: 1 });
+    const experience = await request<EventExperience>(`/api/saves/${save.id}/events/${eventId}/experience`);
+    expect(experience.status).toBe(200);
+    const simulation = experience.data.simulation;
+    expect(simulation.predicted).toBe(false);
+    expect(simulation.visitorsCount).toBeGreaterThan(0);
+    expect(simulation.visitors.length).toBe(simulation.representedVisitors);
+    expect(simulation.report.actualVisitors).toBe(simulation.visitorsCount);
+    expect(simulation.report.catering.length).toBeGreaterThanOrEqual(4);
+    expect(simulation.report.artworks.length).toBeGreaterThan(0);
+    expect(simulation.report.artworks[0].visits).toBeGreaterThan(0);
+    expect(simulation.report.satisfaction).toBeGreaterThanOrEqual(0);
+    expect(simulation.report.satisfaction).toBeLessThanOrEqual(100);
+    expect(simulation.report.highlights.length).toBeGreaterThan(0);
+    expect(simulation.buffet?.items.length).toBeGreaterThan(0);
+    expect(simulation.rooms.length).toBeGreaterThan(0);
+    const targeted = simulation.visitors.filter((visitor) => visitor.targetArtworkId !== null).length;
+    expect(targeted).toBeGreaterThan(0);
   });
 
   it('quotes catering choices and completes a scheduled event with real effects', async () => {
