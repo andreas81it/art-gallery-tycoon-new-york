@@ -169,8 +169,50 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
     }
 
     const firstRoom = simulation.rooms[0];
-    const entrance = new THREE.Vector3(firstRoom ? firstRoom.x - firstRoom.width / 2 - 1.4 : -6, 0, firstRoom ? firstRoom.z : 0);
-    const exit = entrance.clone().add(new THREE.Vector3(0, 0, 1.6));
+    const entryRoom = simulation.rooms.find((room) => room.name.toLowerCase().includes('reception')) ?? firstRoom;
+    const entrance = entryRoom
+      ? new THREE.Vector3(entryRoom.x, 0, entryRoom.z + entryRoom.depth / 2 + 0.9)
+      : new THREE.Vector3(-6, 0, 0);
+    const exit = entrance.clone().add(new THREE.Vector3(0, 0, 1.4));
+    if (entryRoom) {
+      const doorstep = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 0.08, 2),
+        new THREE.MeshStandardMaterial({ color: entryRoom.floorColor || '#b9b09f', roughness: 0.9 }),
+      );
+      doorstep.position.set(entrance.x, -0.02, entrance.z - 0.5);
+      doorstep.receiveShadow = true;
+      floorGroup.add(doorstep);
+    }
+    if (simulation.floorLevel > 0 && entryRoom) {
+      for (let step = 0; step < 8; step += 1) {
+        const stair = new THREE.Mesh(
+          new THREE.BoxGeometry(1.2, 0.14, 0.34),
+          new THREE.MeshStandardMaterial({ color: '#8f8678', roughness: 0.9 }),
+        );
+        stair.position.set(entryRoom.x + entryRoom.width / 2 + 0.9, (step + 1) * 0.18, entryRoom.z + entryRoom.depth / 2 + 0.3 + step * 0.3);
+        stair.castShadow = true;
+        floorGroup.add(stair);
+      }
+    }
+
+    const installationColors: Record<string, string> = {
+      cafe: '#6b4a2f', 'vip-lounge': '#5f3f8a', alarm: '#8a8f98', cctv: '#6b7280', 'fire-protection': '#a03f3f',
+      climate: '#3f7f8a', 'uv-filter': '#7a8a3f', 'restoration-lab': '#3f8a5f', 'special-lights': '#c9a227',
+      'media-screens': '#262b27', archive: '#8a6d3f', 'event-space': '#b79a67',
+    };
+    for (const installation of simulation.installations ?? []) {
+      const room = roomById.get(installation.roomId);
+      if (!room) continue;
+      const height = Math.min(installation.height, 1.25);
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(installation.width, height, installation.depth),
+        new THREE.MeshStandardMaterial({ color: installationColors[installation.key] ?? '#8a8070', roughness: 0.7, metalness: 0.15 }),
+      );
+      mesh.position.set(room.x + installation.x, height / 2, room.z + installation.z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      floorGroup.add(mesh);
+    }
     let buffetPoint: THREE.Vector3 | null = null;
     if (simulation.buffet) {
       const buffetRoom = roomById.get(simulation.buffet.roomId) ?? firstRoom;

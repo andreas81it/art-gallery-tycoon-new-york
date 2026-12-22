@@ -13,6 +13,7 @@ import { defaultEventConfiguration } from '../shared/event-catalog';
 import { PRINT_EDITION_TOTAL } from '../server/print-editions';
 import { EMERGING_ARTWORK_COUNT, EMERGING_ARTIST_COUNT } from '../server/artists';
 import { artworkSpaceCost } from '../server/spatial';
+import { INSTALLATION_CATALOG } from '../server/operations';
 
 let database: DatabaseSync;
 let server: Server;
@@ -345,11 +346,12 @@ describe('game API', () => {
     const cafe = installed.data.installations.installed[0];
     expect(cafe.floorLevel).toBe(0);
     expect(cafe.roomId).not.toBeNull();
-    expect(cafe.capacityCost).toBe(2);
+    const cafeCost = INSTALLATION_CATALOG.find((item) => item.key === 'cafe')!.capacityCost;
+    expect(cafe.capacityCost).toBe(cafeCost);
     const withCafe = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
     const room = withCafe.data.floors.flatMap((floor) => floor.rooms).find((item) => item.id === cafe.roomId)!;
     const rawRoom = database.prepare('SELECT exhibition_capacity FROM gallery_rooms WHERE id = ?').get(cafe.roomId) as Row;
-    expect(room.exhibitionCapacity).toBe(Math.max(0, Number(rawRoom.exhibition_capacity) - 2));
+    expect(room.exhibitionCapacity).toBe(Math.max(0, Number(rawRoom.exhibition_capacity) - cafeCost));
     expect(withCafe.data.installations).toHaveLength(1);
 
     database.prepare('UPDATE gallery_rooms SET exhibition_capacity = 0 WHERE floor_id = (SELECT id FROM gallery_floors WHERE player_property_id = ? AND level = 1)').run(playerPropertyId);

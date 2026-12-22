@@ -525,6 +525,7 @@ export interface EventSimulation {
   rooms: { id: string; name: string; x: number; z: number; width: number; depth: number; height: number; wallColor: string; floorColor: string; exhibitionCapacity: number; position: number }[];
   artworks: { artworkId: string; title: string; artistName: string; category: string; roomId: string; slot: number; interest: number; visits: number; imageSeed: number; width: number; height: number }[];
   visitors: EventSimulationVisitor[];
+  installations: { id: string; key: string; name: string; roomId: string; x: number; z: number; width: number; depth: number; height: number }[];
   buffet: { roomId: string; items: { key: string; label: string; quality: string; count: number }[] } | null;
   report: EventReport;
 }

@@ -3,6 +3,7 @@ import { EVENT_CATALOG } from '../shared/event-catalog.js';
 import type { EventCateringLine, EventReport, EventSimulation, EventSimulationVisitor } from '../shared/types.js';
 import { createRandom, roundMoney } from '../shared/rng.js';
 import type { Row } from './db.js';
+import { INSTALLATION_CATALOG } from './operations.js';
 
 const VISITOR_COLORS = ['#3f5f8a', '#8a3f4d', '#3f8a5f', '#8a703f', '#5f3f8a', '#3f7f8a', '#8a3f7a', '#6b6b6b', '#a05a2c', '#2c6ba0'];
 const TYPE_AFFINITY: Record<string, string[]> = {
@@ -207,6 +208,24 @@ export function buildEventExperience(database: DatabaseSync, saveId: string, row
 
   const buffetRoom = rooms.find((room) => room.type === 'events') ?? rooms.find((room) => room.type === 'reception') ?? rooms[0];
 
+  const installationRows = floor
+    ? (database.prepare('SELECT * FROM gallery_installations WHERE save_id = ? AND player_property_id = ? AND floor_id = ?').all(saveId, playerPropertyId, floor.id) as Row[])
+    : [];
+  const installations = installationRows.map((installation) => {
+    const definition = INSTALLATION_CATALOG.find((item) => item.key === String(installation.catalog_key));
+    return {
+      id: String(installation.id),
+      key: String(installation.catalog_key),
+      name: definition?.name ?? String(installation.catalog_key),
+      roomId: String(installation.room_id ?? ''),
+      x: Number(installation.x ?? 0),
+      z: Number(installation.z ?? 0),
+      width: Number(installation.width ?? definition?.width ?? 1),
+      depth: Number(installation.depth ?? definition?.depth ?? 1),
+      height: Number(installation.height ?? definition?.height ?? 1.6),
+    };
+  });
+
   const simulation: EventSimulation = {
     eventId,
     title: String(row.title),
@@ -247,6 +266,7 @@ export function buildEventExperience(database: DatabaseSync, saveId: string, row
       height: Number(artwork.height),
     })),
     visitors,
+    installations,
     buffet: buffetRoom && catering.length > 0
       ? {
           roomId: String(buffetRoom.id),
