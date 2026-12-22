@@ -223,5 +223,11 @@ export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPro
   });
   const installations = getInstallations(database, saveId).installed
     .filter((installation) => installation.playerPropertyId === playerPropertyId);
-  return { playerProperty: refreshed?.playerProperty ?? record.playerProperty, floors, placements, installations };
+  const propertyRows = database.prepare('SELECT id FROM player_properties WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[];
+  const propertyIndex = Math.max(0, propertyRows.findIndex((row) => String(row.id) === playerPropertyId));
+  const propertyCount = Math.max(1, propertyRows.length);
+  const staff = (database.prepare("SELECT id, name, role FROM employees WHERE save_id = ? AND status = 'active' ORDER BY role, name").all(saveId) as Row[])
+    .filter((_, index) => index % propertyCount === propertyIndex)
+    .map((employee) => ({ id: String(employee.id), name: String(employee.name), role: String(employee.role) }));
+  return { playerProperty: refreshed?.playerProperty ?? record.playerProperty, floors, placements, installations, staff };
 }

@@ -350,7 +350,32 @@ export function createApp(database: DatabaseSync) {
         ar.emerging AS artist_emerging, ar.potential AS artist_potential ${from} WHERE ${where}
       ORDER BY ${sort} LIMIT ? OFFSET ?
     `).all(...parameters, pageSize, offset) as Row[];
-    response.json(paginated(rows.map(mapArtwork), total, page, pageSize));
+    const artworkIds = rows.map((row) => String(row.id));
+    const placementMap = new Map<string, { galleryName: string; floorName: string; roomName: string; floorLevel: number }>();
+    if (artworkIds.length > 0) {
+      const placeholders = artworkIds.map(() => '?').join(',');
+      const placementRows = database.prepare(`
+        SELECT ap.artwork_id, p.name AS gallery_name, f.name AS floor_name, f.level, r.name AS room_name
+        FROM artwork_placements ap
+        JOIN gallery_floors f ON f.id = ap.floor_id
+        JOIN gallery_rooms r ON r.id = ap.room_id
+        JOIN player_properties pp ON pp.id = ap.player_property_id
+        JOIN properties p ON p.id = pp.property_id
+        WHERE ap.save_id = ? AND ap.artwork_id IN (${placeholders})
+      `).all(request.params.saveId, ...artworkIds) as Row[];
+      for (const placement of placementRows) {
+        placementMap.set(String(placement.artwork_id), {
+          galleryName: String(placement.gallery_name),
+          floorName: String(placement.floor_name),
+          roomName: String(placement.room_name),
+          floorLevel: Number(placement.level),
+        });
+      }
+    }
+    response.json(paginated(rows.map((row) => ({
+      ...mapArtwork(row),
+      placementInfo: placementMap.get(String(row.id)) ?? null,
+    })), total, page, pageSize));
   });
 
   const sendArtworkImage = (request: Request, response: Response) => {

@@ -23,6 +23,10 @@ export interface PlacementPoint {
   itemsOnWall: number;
 }
 
+export function doorWidthFor(room: { width: number }): number {
+  return Math.min(0.9, room.width * 0.3);
+}
+
 export function placementPosition(placement: ArtworkPlacement, totalInRoom?: number): PlacementPoint {
   const { room, slot } = placement;
   const count = Math.max(1, totalInRoom ?? room.exhibitionCapacity);
@@ -37,7 +41,16 @@ export function placementPosition(placement: ArtworkPlacement, totalInRoom?: num
   const wallLength = wall === 0 || wall === 2 ? room.width : room.depth;
   if (wall === 0) return { x: room.x - halfW + 2 * halfW * t, z: room.z - halfD, rotationY: 0, wallLength, itemsOnWall };
   if (wall === 1) return { x: room.x + halfW, z: room.z - halfD + 2 * halfD * t, rotationY: -Math.PI / 2, wallLength, itemsOnWall };
-  if (wall === 2) return { x: room.x + halfW - 2 * halfW * t, z: room.z + halfD, rotationY: Math.PI, wallLength, itemsOnWall };
+  if (wall === 2) {
+    const doorHalf = doorWidthFor(room) / 2 + 0.3;
+    const usableHalf = Math.max(0.35, halfW - doorHalf);
+    const side = indexOnWall % 2;
+    const sideIndex = Math.floor(indexOnWall / 2);
+    const sideCount = Math.max(1, Math.ceil(itemsOnWall / 2));
+    const localT = (sideIndex + 1) / (sideCount + 1);
+    const offset = doorHalf + usableHalf * localT;
+    return { x: side === 0 ? room.x + offset : room.x - offset, z: room.z + halfD, rotationY: Math.PI, wallLength, itemsOnWall };
+  }
   return { x: room.x - halfW, z: room.z + halfD - 2 * halfD * t, rotationY: Math.PI / 2, wallLength, itemsOnWall };
 }
 
@@ -63,7 +76,7 @@ export function artworkSpaceCost(artwork: Pick<Artwork, 'width' | 'height'>): nu
   return 3;
 }
 
-export const GALLERY_VERTICAL_SCALE = 0.7;
+export const GALLERY_VERTICAL_SCALE = 0.6;
 
 export function renderWallHeight(room: { height: number }): number {
   const height = Number(room.height);

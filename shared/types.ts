@@ -98,11 +98,18 @@ export interface GalleryFloor {
   rooms: GalleryRoom[];
 }
 
+export interface GalleryStaffMember {
+  id: string;
+  name: string;
+  role: string;
+}
+
 export interface GalleryPlan {
   playerProperty: PlayerProperty;
   floors: GalleryFloor[];
   placements: ArtworkPlacement[];
   installations: GalleryInstallation[];
+  staff?: GalleryStaffMember[];
 }
 
 export interface ArtistContract {
@@ -187,6 +194,7 @@ export interface Artwork {
   artistName: string;
   artistEmerging?: boolean;
   artistPotential?: number;
+  placementInfo?: { galleryName: string; floorName: string; roomName: string; floorLevel: number } | null;
   title: string;
   year: number;
   dateLabel: string | null;
