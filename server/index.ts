@@ -353,12 +353,13 @@ export function createApp(database: DatabaseSync) {
   const sendArtworkImage = (request: Request, response: Response) => {
     const artwork = getArtwork(database, String(request.params.saveId), String(request.params.artworkId));
     if (!artwork) throw new ApiError(404, 'Opera non trovata');
-    response.set('Cache-Control', 'public, max-age=86400');
-    if (artwork.imageMode === 'museum' && artwork.assetPath) {
+    const forceSvg = request.query.format === 'svg';
+    if (!forceSvg && artwork.imageMode === 'museum' && artwork.assetPath) {
       const roots = [resolve('public/museum'), resolve('dist/client/museum')];
       for (const root of roots) {
         const path = resolve(root, artwork.assetPath);
         if (path.startsWith(`${root}/`) && existsSync(path)) {
+          response.set('Cache-Control', 'public, max-age=86400');
           response.set('Content-Type', 'image/jpeg');
           response.sendFile(path);
           return;
@@ -366,6 +367,7 @@ export function createApp(database: DatabaseSync) {
       }
       response.set('X-Artwork-Image-Fallback', 'museum-asset-missing');
     }
+    response.set('Cache-Control', 'no-cache');
     response.set('Content-Type', 'image/svg+xml; charset=utf-8');
     response.send(artworkImageSvg(artwork));
   };

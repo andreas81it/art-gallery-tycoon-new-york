@@ -470,6 +470,12 @@ describe('game API', () => {
     expect(response.headers.get('x-artwork-image-fallback')).toBe('museum-asset-missing');
     const body = await response.text();
     expect(body).toContain('<svg');
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+
+    const forced = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${photograph.id}/image?format=svg`);
+    expect(forced.status).toBe(200);
+    expect(forced.headers.get('content-type')).toContain('image/svg+xml');
+    expect(forced.headers.get('cache-control')).toBe('no-cache');
   });
 
   it('updates opening schedule, staffing costs, visitors and ticket revenue', async () => {

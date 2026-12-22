@@ -7,6 +7,7 @@ import { planExhibitionCapacity, type FloorSelection } from '../lib/gallery-plac
 import { GalleryScene } from './GalleryScene';
 import { FloorPlanPanel } from './FloorPlan';
 import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
+import { ArtworkImage } from './ArtworkImage';
 
 interface RoomDestination {
   floorLevel: number;
@@ -189,7 +190,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
                     : '';
             const unavailable = blockedReason !== '';
             return <article className="gallery-artwork-item" key={artwork.id}>
-              <button className="gallery-artwork-open" onClick={() => openArtwork(artwork.id)}><img src={api.artworkAsset(saveId, artwork)} alt={artwork.title} loading="lazy" /><span>{artwork.title}</span></button>
+              <button className="gallery-artwork-open" onClick={() => openArtwork(artwork.id)}><ArtworkImage saveId={saveId} artworkId={artwork.id} alt={artwork.title} loading="lazy" /><span>{artwork.title}</span></button>
               <small>{placement ? `${placement.floor.name} · ${placement.room.name} · slot ${placement.slot + 1}` : unavailable ? blockedReason : artwork.availability === 'market' ? 'Tua inserzione sul market: premi Colloca per ritirarla ed esporla in sala' : artwork.availability === 'collection' ? 'In collezione: scegli una sala e premi Colloca per esporla' : 'Non collocata: scegli una sala e premi Colloca'}</small>
               <div className="artwork-move-controls">{roomSelect(key, value, unavailable || busyId === artwork.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId)}<button className="button button-outline button-small" disabled={unavailable || busyId === artwork.id || !value} onClick={() => void move(artwork)}><Move size={13} /> {placement ? 'Sposta' : 'Colloca'}</button>{placement && <button className="button button-ghost button-small" aria-label={`Rimuovi ${artwork.title} dall’allestimento`} disabled={busyId === artwork.id} onClick={() => void unplace(artwork)}><Trash2 size={13} /> Rimuovi</button>}</div>
             </article>;
