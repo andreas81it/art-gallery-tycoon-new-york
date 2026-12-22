@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { formatDate, formatMoney, formatPercent } from '../lib/format';
 import { ConfirmDialog, LoadingBlock, ValueChart } from './ui';
 import { availabilityLabel } from './ArtworkCard';
+import { ArtworkImage } from './ArtworkImage';
 
 export function ArtworkDetailModal({ saveId, artworkId, cash, onClose, onUpdated, notify }: {
   saveId: string;
@@ -85,7 +86,7 @@ export function ArtworkDetailModal({ saveId, artworkId, cash, onClose, onUpdated
         <header className="artwork-detail-topbar"><span className="eyebrow">CATALOGUE RAISONNÉ · {artwork.id.slice(-12)}</span><button className="button button-ghost" onClick={onClose} disabled={busy}>Chiudi</button></header>
         <div className="artwork-detail-scroll">
           <div className="artwork-detail-main">
-            <div className="artwork-detail-image"><img src={`/api/saves/${saveId}/artworks/${artwork.id}/image`} alt={`${artwork.title} di ${artwork.artistName}`} /><span>{artwork.imageMode === 'museum' ? 'Immagine del Metropolitan Museum of Art · Open Access / CC0 · mercato simulato' : `Illustrazione procedurale originale · ${ARTWORK_SCENE_LABELS[artwork.imageScene]} · non è una riproduzione fotografica`}</span></div>
+            <div className="artwork-detail-image"><ArtworkImage saveId={saveId} artworkId={artwork.id} alt={`${artwork.title} di ${artwork.artistName}`} /><span>{artwork.imageMode === 'museum' ? 'Immagine del Metropolitan Museum of Art · Open Access / CC0 · mercato simulato' : `Illustrazione procedurale originale · ${ARTWORK_SCENE_LABELS[artwork.imageScene]} · non è una riproduzione fotografica`}</span></div>
             <div className="artwork-detail-copy"><span className="eyebrow">{artwork.category} · {artwork.subcategory}</span><h2>{artwork.title}</h2><h3>{artwork.artistName}, {artwork.year}</h3><div className="artwork-themes">{artwork.themes.map((theme) => <span key={theme}>{theme}</span>)}</div><p className="artwork-movement">{artwork.movement} · {artwork.technique}</p>
               {artwork.editionSize !== null && artwork.editionNumber !== null && <div className="artwork-edition-detail"><strong>Opera non unica: esemplare n° {artwork.editionNumber} di {artwork.editionSize}</strong><span>Questa opera appartiene a un’edizione a tiratura numerata: esistono altri {artwork.editionSize - 1} esemplari della stessa matrice, ciascuno con il proprio numero. Il prezzo riflette la natura riprodotta e accessibile dell’edizione.</span></div>}
               <div className="artwork-valuation"><div><span>Valore stimato attuale</span><strong>{formatMoney(artwork.currentValue)}</strong><small className={totalChange >= 0 ? 'positive' : 'negative'}>{formatPercent(totalChange)} dall’inizio</small></div>{artwork.askingPrice !== null && <div><span>Prezzo richiesto</span><strong>{formatMoney(artwork.askingPrice)}</strong><small>Prezzo e stima restano distinti</small></div>}</div>

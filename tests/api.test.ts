@@ -419,6 +419,47 @@ describe('game API', () => {
     expect(blocked.status).toBe(409);
   });
 
+  it('places player market listings by withdrawing them automatically', async () => {
+    const save = await newSave('market-placement');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const artwork = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=1`)).data.items[0];
+    await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    await request(`/api/saves/${save.id}/artworks/${artwork.id}/list`, 'POST', { askingPrice: artwork.currentValue * 2 });
+    const listed = await request<{ artwork: Artwork }>(`/api/saves/${save.id}/artworks/${artwork.id}`);
+    expect(listed.data.artwork.availability).toBe('market');
+    expect(listed.data.artwork.askingPrice).not.toBeNull();
+
+    const placed = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${artwork.id}`, 'PUT', { floorLevel: 0 });
+    expect(placed.status).toBe(200);
+    expect(placed.data.placements.find((placement) => placement.artwork.id === artwork.id)).toBeDefined();
+    const after = await request<{ artwork: Artwork }>(`/api/saves/${save.id}/artworks/${artwork.id}`);
+    expect(after.data.artwork.availability).toBe('gallery');
+    expect(after.data.artwork.askingPrice).toBeNull();
+  });
+
+  it('withdraws every player listing at once and returns artworks to the gallery', async () => {
+    const save = await newSave('unlist-all-flow');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=2`)).data.items;
+    for (const artwork of market) {
+      await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+      await request(`/api/saves/${save.id}/artworks/${artwork.id}/list`, 'POST', { askingPrice: artwork.currentValue * 2 });
+    }
+    const listed = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=player&pageSize=48`);
+    expect(listed.data.items.every((artwork) => artwork.availability === 'market')).toBe(true);
+
+    const result = await request<{ dashboard: DashboardData }>(`/api/saves/${save.id}/artworks/unlist-all`, 'POST');
+    expect(result.status).toBe(200);
+    const after = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=player&pageSize=48`);
+    expect(after.data.items.every((artwork) => artwork.availability === 'gallery' && artwork.askingPrice === null)).toBe(true);
+    const plan = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(plan.data.placements.length).toBeGreaterThan(0);
+  });
+
   it('serves a procedural fallback when a museum image asset is missing', async () => {
     const save = await newSave('image-fallback');
     const photograph = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?category=Fotografia&pageSize=1`)).data.items[0];
@@ -429,6 +470,12 @@ describe('game API', () => {
     expect(response.headers.get('x-artwork-image-fallback')).toBe('museum-asset-missing');
     const body = await response.text();
     expect(body).toContain('<svg');
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+
+    const forced = await fetch(`${baseUrl}/api/saves/${save.id}/artworks/${photograph.id}/image?format=svg`);
+    expect(forced.status).toBe(200);
+    expect(forced.headers.get('content-type')).toContain('image/svg+xml');
+    expect(forced.headers.get('cache-control')).toBe('no-cache');
   });
 
   it('updates opening schedule, staffing costs, visitors and ticket revenue', async () => {

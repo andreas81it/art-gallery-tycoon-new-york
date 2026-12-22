@@ -1,6 +1,7 @@
 import { ArrowUpRight } from 'lucide-react';
 import type { Artwork } from '../../shared/types';
 import { cx, formatMoney } from '../lib/format';
+import { ArtworkImage } from './ArtworkImage';
 
 export function availabilityLabel(artwork: Artwork): string {
   if (artwork.conditionStatus === 'stolen') return 'Opera rubata';
@@ -25,7 +26,7 @@ export function ArtworkCard({ artwork, saveId, onOpen }: { artwork: Artwork; sav
   return (
     <article className="artwork-card">
       <button className="artwork-image-button" onClick={() => onOpen(artwork.id)} aria-label={`Apri ${artwork.title}`}>
-        <img src={`/api/saves/${saveId}/artworks/${artwork.id}/image`} alt={`${artwork.title} di ${artwork.artistName}`} loading="lazy" data-scene={artwork.imageScene} />
+        <ArtworkImage saveId={saveId} artworkId={artwork.id} alt={`${artwork.title} di ${artwork.artistName}`} loading="lazy" data-scene={artwork.imageScene} />
         <span className={cx('artwork-status', artwork.owner === 'player' && 'owned', ['damaged', 'under_restoration', 'stolen'].includes(artwork.conditionStatus) && 'attention')}>{availabilityLabel(artwork)}</span>
         {artwork.editionSize !== null && artwork.editionNumber !== null && <span className="artwork-edition-badge">Edizione n° {artwork.editionNumber} di {artwork.editionSize}</span>}
         <span className="artwork-open-icon"><ArrowUpRight size={17} /></span>

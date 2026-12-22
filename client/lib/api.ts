@@ -95,6 +95,7 @@ export const api = {
   buyArtwork: (saveId: string, artworkId: string) => request<{ dashboard: DashboardData; artwork: Artwork }>(`/api/saves/${saveId}/artworks/${artworkId}/buy`, { method: 'POST' }),
   listArtwork: (saveId: string, artworkId: string, askingPrice: number) => request<Artwork>(`/api/saves/${saveId}/artworks/${artworkId}/list`, { method: 'POST', body: { askingPrice } }),
   unlistArtwork: (saveId: string, artworkId: string) => request<Artwork>(`/api/saves/${saveId}/artworks/${artworkId}/unlist`, { method: 'POST' }),
+  unlistAllArtworks: (saveId: string) => request<{ dashboard: DashboardData }>(`/api/saves/${saveId}/artworks/unlist-all`, { method: 'POST' }),
   artists: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artist>>(`/api/saves/${saveId}/artists${query(parameters)}`),
   auctions: (saveId: string, status = 'active') => request<Auction[]>(`/api/saves/${saveId}/auctions${query({ status })}`),
   bid: (saveId: string, auctionId: string, amount: number) => request<{ auction: Auction; outbid: boolean }>(`/api/saves/${saveId}/auctions/${auctionId}/bid`, { method: 'POST', body: { amount } }),

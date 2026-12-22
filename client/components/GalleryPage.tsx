@@ -6,7 +6,8 @@ import { api } from '../lib/api';
 import { planExhibitionCapacity, type FloorSelection } from '../lib/gallery-placement';
 import { GalleryScene } from './GalleryScene';
 import { FloorPlanPanel } from './FloorPlan';
-import { EmptyState, LoadingBlock } from './ui';
+import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
+import { ArtworkImage } from './ArtworkImage';
 
 interface RoomDestination {
   floorLevel: number;
@@ -26,6 +27,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
   const [destinations, setDestinations] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
+  const [confirmUnlistAll, setConfirmUnlistAll] = useState(false);
   const playerProperty = dashboard.properties[0];
   const saveId = dashboard.save.id;
   const playerPropertyId = playerProperty?.id;
@@ -86,7 +88,8 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
       const updated = await api.moveArtwork(saveId, playerPropertyId, artwork.id, target.floorLevel, target.roomId);
       setPlan(updated);
       const room = roomDestinations.find((item) => item.room.id === target.roomId);
-      notify(`«${artwork.title}» ${current ? 'spostata' : 'collocata'}: ${room?.floorName ?? `Piano ${target.floorLevel}`} · ${room?.room.name ?? 'sala'}.`);
+      const unlisted = artwork.availability === 'market' ? 'Inserzione ritirata dal market. ' : '';
+      notify(`${unlisted}«${artwork.title}» ${current ? 'spostata' : 'collocata'}: ${room?.floorName ?? `Piano ${target.floorLevel}`} · ${room?.room.name ?? 'sala'}.`);
     } catch (reason) {
       notify(reason instanceof Error ? reason.message : 'Spostamento non riuscito', 'error');
     } finally {
@@ -126,6 +129,20 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
     }
   }
 
+  async function unlistAll() {
+    setBusyId('unlist-all');
+    try {
+      const result = await api.unlistAllArtworks(saveId);
+      onDashboard(result.dashboard);
+      setConfirmUnlistAll(false);
+      notify('Inserzioni ritirate: le opere tornano in galleria e vengono collocate automaticamente dove c’è spazio.');
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : 'Operazione non riuscita', 'error');
+    } finally {
+      setBusyId('');
+    }
+  }
+
   function roomSelect(key: string, value: string, disabled: boolean, onChange: (value: string) => void, currentRoomId?: string) {
     return <select aria-label={`Sala di destinazione ${key}`} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>{plan?.floors.map((floor) => {
       const rooms = roomDestinations.filter((item) => item.floorLevel === floor.level);
@@ -156,7 +173,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
           const value = destinationFor(key, current);
           return <article key={installation.id}><strong>{installation.name}</strong><span>{current ? `Piano ${installation.floorLevel} · ${installation.roomName}` : 'Da collocare'}</span><small>{installation.width} × {installation.depth} m · −{installation.capacityCost} slot</small><div className="artwork-move-controls">{roomSelect(key, value, busyId === installation.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId)}<button className="button button-outline button-small" disabled={busyId === installation.id || !value} onClick={() => void locateInstallation(installation)}><Move size={13} /> {current ? 'Sposta' : 'Colloca'}</button></div></article>;
         })}</div>}</section>
-        <section className="panel gallery-inventory"><header className="panel-header"><div><span className="eyebrow">INSTALLAZIONE CORRENTE</span><h3>Opere e assegnazioni</h3></div><span>{placements.length} nella vista · {inventory.total} in inventario · capienza libera totale {Math.max(0, planExhibitionCapacity(plan) - plan.placements.length)}</span></header>{inventory.items.length === 0 ? <EmptyState icon={<Images size={24} />} title="Le sale sono ancora vuote" description="Le opere acquistate saranno distribuite nelle sale espositive secondo la capienza della planimetria." action={<button className="button button-primary" onClick={() => navigate('market')}>Acquista la prima opera</button>} /> : <>
+        <section className="panel gallery-inventory"><header className="panel-header"><div><span className="eyebrow">INSTALLAZIONE CORRENTE</span><h3>Opere e assegnazioni</h3></div><span>{placements.length} nella vista · {inventory.total} in inventario · capienza libera totale {Math.max(0, planExhibitionCapacity(plan) - plan.placements.length)}</span></header>{inventory.items.some((artwork) => artwork.availability === 'market') && <div className="gallery-bulk-actions"><p>Alcune tue opere risultano in vendita sul market: per questo non compaiono nel render 3D. Puoi ritirarle tutte e tornarle a esporre in galleria.</p><button className="button button-primary button-small" disabled={busyId === 'unlist-all'} onClick={() => setConfirmUnlistAll(true)}>Ritira tutte le inserzioni ed esponi in galleria</button></div>}{inventory.items.length === 0 ? <EmptyState icon={<Images size={24} />} title="Le sale sono ancora vuote" description="Le opere acquistate saranno distribuite nelle sale espositive secondo la capienza della planimetria." action={<button className="button button-primary" onClick={() => navigate('market')}>Acquista la prima opera</button>} /> : <>
           <div className="gallery-artwork-strip">{inventory.items.map((artwork) => {
             const placement = plan.placements.find((item) => item.artwork.id === artwork.id);
             const key = `artwork:${artwork.id}`;
@@ -166,23 +183,22 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
               ? 'In restauro: non esponibile'
               : artwork.conditionStatus === 'stolen' || artwork.availability === 'stolen'
                 ? 'Rubata: non esponibile'
-                : artwork.availability === 'market'
-                  ? 'Tua inserzione sul market: ritirala per esporla'
-                  : artwork.availability === 'auction'
-                    ? 'In asta: non esponibile'
-                    : !['ok', 'damaged'].includes(artwork.conditionStatus)
-                      ? 'Non disponibile per l’esposizione'
-                      : '';
+                : artwork.availability === 'auction'
+                  ? 'In asta: non esponibile'
+                  : !['ok', 'damaged'].includes(artwork.conditionStatus)
+                    ? 'Non disponibile per l’esposizione'
+                    : '';
             const unavailable = blockedReason !== '';
             return <article className="gallery-artwork-item" key={artwork.id}>
-              <button className="gallery-artwork-open" onClick={() => openArtwork(artwork.id)}><img src={api.artworkAsset(saveId, artwork)} alt={artwork.title} loading="lazy" /><span>{artwork.title}</span></button>
-              <small>{placement ? `${placement.floor.name} · ${placement.room.name} · slot ${placement.slot + 1}` : unavailable ? blockedReason : artwork.availability === 'collection' ? 'In collezione: scegli una sala e premi Colloca per esporla' : 'Non collocata: scegli una sala e premi Colloca'}</small>
+              <button className="gallery-artwork-open" onClick={() => openArtwork(artwork.id)}><ArtworkImage saveId={saveId} artworkId={artwork.id} alt={artwork.title} loading="lazy" /><span>{artwork.title}</span></button>
+              <small>{placement ? `${placement.floor.name} · ${placement.room.name} · slot ${placement.slot + 1}` : unavailable ? blockedReason : artwork.availability === 'market' ? 'Tua inserzione sul market: premi Colloca per ritirarla ed esporla in sala' : artwork.availability === 'collection' ? 'In collezione: scegli una sala e premi Colloca per esporla' : 'Non collocata: scegli una sala e premi Colloca'}</small>
               <div className="artwork-move-controls">{roomSelect(key, value, unavailable || busyId === artwork.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId)}<button className="button button-outline button-small" disabled={unavailable || busyId === artwork.id || !value} onClick={() => void move(artwork)}><Move size={13} /> {placement ? 'Sposta' : 'Colloca'}</button>{placement && <button className="button button-ghost button-small" aria-label={`Rimuovi ${artwork.title} dall’allestimento`} disabled={busyId === artwork.id} onClick={() => void unplace(artwork)}><Trash2 size={13} /> Rimuovi</button>}</div>
             </article>;
           })}</div>
           {placements.length < inventory.items.length && <p className="panel-note">Le opere senza slot restano in inventario. Scegli piano e sala dalla lista di ogni opera e premi Colloca o Sposta; con Rimuovi l’opera torna in inventario liberando lo slot. Vendita, restauro e furto liberano automaticamente l’assegnazione.</p>}
         </>}</section>
       </>}
+      {confirmUnlistAll && <ConfirmDialog title="Ritirare tutte le inserzioni dal market?" description={<p>Tutte le tue opere attualmente in vendita sul market torneranno in galleria con prezzo richiesto azzerato e verranno collocate automaticamente nelle sale, fino alla capienza disponibile. Potrai rimetterle in vendita in seguito dalla scheda di ogni opera.</p>} confirmLabel="Ritira tutto ed esponi" busy={busyId === 'unlist-all'} onClose={() => { if (busyId !== 'unlist-all') setConfirmUnlistAll(false); }} onConfirm={() => void unlistAll()} />}
     </div>
   );
 }
