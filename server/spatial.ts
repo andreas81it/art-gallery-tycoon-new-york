@@ -28,7 +28,7 @@ export function effectiveRoomCapacity(database: DatabaseSync, room: Row): number
 function normalizeDimension(value: number): number {
   const dimension = Number(value);
   if (!Number.isFinite(dimension) || dimension <= 0) return 1;
-  return dimension > 20 ? dimension / 100 : dimension;
+  return dimension > 3 ? dimension / 100 : dimension;
 }
 
 export function artworkSpaceCost(artwork: { width: number; height: number }): number {
@@ -40,18 +40,17 @@ export function artworkSpaceCost(artwork: { width: number; height: number }): nu
   return 3;
 }
 
-function occupiedSlots(database: DatabaseSync, roomId: string, excludedArtworkId?: string): Set<number> {
+export function roomUsedSlots(database: DatabaseSync, roomId: string, excludedArtworkId?: string): number {
   const rows = database.prepare(`
-    SELECT ap.slot, a.width, a.height FROM artwork_placements ap
+    SELECT a.width, a.height FROM artwork_placements ap
     JOIN artworks a ON a.id = ap.artwork_id
     WHERE ap.room_id = ? AND ap.artwork_id <> ?
   `).all(roomId, excludedArtworkId ?? '') as Row[];
-  const occupied = new Set<number>();
-  for (const row of rows) {
-    const cost = artworkSpaceCost({ width: Number(row.width), height: Number(row.height) });
-    for (let offset = 0; offset < cost; offset += 1) occupied.add(Number(row.slot) + offset);
-  }
-  return occupied;
+  return rows.reduce((total, row) => total + artworkSpaceCost({ width: Number(row.width), height: Number(row.height) }), 0);
+}
+
+export function roomFreeSlots(database: DatabaseSync, room: Row): number {
+  return Math.max(0, effectiveRoomCapacity(database, room) - roomUsedSlots(database, String(room.id)));
 }
 
 export function findArtworkSlot(
@@ -70,15 +69,13 @@ export function findArtworkSlot(
     : database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position').all(floor.id, saveId)) as Row[];
   for (const room of rooms) {
     const capacity = effectiveRoomCapacity(database, room);
-    if (capacity < requiredSlots) continue;
-    const occupied = occupiedSlots(database, String(room.id), excludedArtworkId);
-    for (let slot = 0; slot + requiredSlots <= capacity; slot += 1) {
-      let free = true;
-      for (let offset = 0; offset < requiredSlots; offset += 1) {
-        if (occupied.has(slot + offset)) { free = false; break; }
-      }
-      if (free) return { floor, room, slot };
-    }
+    const used = roomUsedSlots(database, String(room.id), excludedArtworkId);
+    if (used + requiredSlots > capacity) continue;
+    const rows = database.prepare('SELECT slot FROM artwork_placements WHERE room_id = ? AND artwork_id <> ?').all(room.id, excludedArtworkId ?? '') as Row[];
+    const usedSlots = new Set(rows.map((row) => Number(row.slot)));
+    let slot = 0;
+    while (usedSlots.has(slot)) slot += 1;
+    return { floor, room, slot };
   }
   return null;
 }
@@ -134,7 +131,7 @@ export function ensureArtworkPlacements(database: DatabaseSync, saveId: string, 
     SELECT a.id FROM artworks a WHERE a.save_id = ? AND a.owner = 'player' AND a.availability = 'gallery'
       AND a.condition_status IN ('ok', 'damaged') AND a.auto_place = 1
       AND NOT EXISTS (SELECT 1 FROM artwork_placements ap WHERE ap.artwork_id = a.id)
-    ORDER BY a.rowid LIMIT 48
+    ORDER BY a.rowid LIMIT 200
   `).all(saveId) as Row[];
   for (const artwork of artworks) {
     for (const floor of floors) {
@@ -193,7 +190,7 @@ export function assignInstallationToFloor(
   rooms.sort((a, b) => preference.indexOf(String(a.type)) - preference.indexOf(String(b.type)) || Number(a.position) - Number(b.position));
   for (const room of rooms) {
     const nextCapacity = Math.max(0, Number(room.exhibition_capacity) - capacityCost(database, String(room.id), installationId) - definition.capacityCost);
-    const usedSlots = [...occupiedSlots(database, String(room.id))].length;
+    const usedSlots = roomUsedSlots(database, String(room.id));
     if (usedSlots > nextCapacity) continue;
     const spot = findSpotInRoom(database, room, definition, installationId);
     if (spot) return { floor, room, ...spot };
