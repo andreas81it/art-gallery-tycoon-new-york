@@ -272,7 +272,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       roomGroup.add(anchor);
       const ceiling = Math.max(2.2, room.height);
       if (artwork.category === 'Scultura') {
-        const sculptureScale = Math.min(1.25, Math.max(0.45, (ceiling - 0.5) / 2.4));
+        const sculptureScale = Math.min(1, Math.max(0.45, (ceiling - 0.5) / 2.4));
         const sculptureGroup = new THREE.Group();
         sculptureGroup.scale.setScalar(sculptureScale);
         anchor.add(sculptureGroup);
@@ -297,10 +297,10 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       const size = artworkRealSize(artwork);
       const maxFrameH = Math.max(0.6, ceiling - 0.9);
       const maxFrameW = Math.max(0.5, (point.wallLength / point.itemsOnWall) * 0.72);
-      const scale = Math.max(0.05, Math.min(2.2, maxFrameW / size.width, maxFrameH / size.height));
+      const scale = Math.max(0.05, Math.min(1, maxFrameW / size.width, maxFrameH / size.height));
       const frameW = Math.max(0.3, Math.min(maxFrameW, size.width * scale));
       const frameH = Math.max(0.3, Math.min(maxFrameH, size.height * scale));
-      const centerY = Math.min(ceiling - frameH / 2 - 0.15, Math.max(frameH / 2 + 0.35, ceiling * 0.52));
+      const centerY = Math.min(ceiling - frameH / 2 - 0.15, Math.max(frameH / 2 + 0.3, 1.55));
       addBox(anchor, frameW + 0.1, frameH + 0.1, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', 0, centerY, 0, { metalness: 0.35, roughness: 0.4 });
       const material = standard('#ffffff', { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
       const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameW, frameH), material);

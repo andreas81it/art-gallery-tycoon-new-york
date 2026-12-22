@@ -53,3 +53,11 @@ export function artworkRealSize(artwork: Pick<Artwork, 'width' | 'height'>): { w
   };
   return { width: normalize(artwork.width), height: normalize(artwork.height) };
 }
+
+export function artworkSpaceCost(artwork: Pick<Artwork, 'width' | 'height'>): number {
+  const size = artworkRealSize(artwork);
+  const area = Math.max(0.2, size.width * size.height);
+  if (area <= 2) return 1;
+  if (area <= 5) return 2;
+  return 3;
+}
