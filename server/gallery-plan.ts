@@ -60,6 +60,16 @@ function distribute(total: number, weights: number[]): number[] {
   return weights.map((weight) => round1(total * weight / sum));
 }
 
+export function roomExhibitionCapacity(type: GalleryRoomType, width: number, depth: number): number {
+  const area = width * depth;
+  if (type === 'exhibition') return clamp(Math.floor(area / 8), 4, 14);
+  if (type === 'vip') return clamp(Math.floor(area / 12), 2, 6);
+  if (type === 'reception') return clamp(Math.floor(area / 16), 1, 4);
+  if (type === 'events') return clamp(Math.floor(area / 14), 2, 5);
+  if (type === 'media') return clamp(Math.floor(area / 18), 1, 3);
+  return 0;
+}
+
 export function createPropertyPlan(database: DatabaseSync, saveId: string, playerPropertyId: string): boolean {
   const existing = database.prepare('SELECT 1 AS present FROM gallery_floors WHERE player_property_id = ? AND save_id = ? LIMIT 1').get(playerPropertyId, saveId);
   if (existing) return true;
@@ -121,9 +131,7 @@ export function createPropertyPlan(database: DatabaseSync, saveId: string, playe
       const nameCount = (usedNames.get(baseName) ?? 0) + 1;
       usedNames.set(baseName, nameCount);
       const name = nameCount === 1 ? baseName : `${baseName} ${nameCount}`;
-      const capacity = type === 'exhibition'
-        ? clamp(Math.floor(roomWidth * roomDepth / 18), 2, 6)
-        : type === 'vip' ? 2 : type === 'reception' ? 1 : 0;
+      const capacity = roomExhibitionCapacity(type, roomWidth, roomDepth);
       const roomId = `${floorId}-room-${roomIndex}`;
       roomInsert.run(
         roomId,

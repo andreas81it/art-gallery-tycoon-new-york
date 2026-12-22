@@ -13,6 +13,7 @@ import { createRandom } from '../shared/rng';
 import { processIncidents } from '../server/conservation';
 import { PRINT_EDITIONS, PRINT_EDITION_TOTAL, seedPrintEditions } from '../server/print-editions';
 import { PRINT_CATEGORY } from '../shared/types';
+import { EMERGING_ARTIST_COUNT, EMERGING_ARTWORK_COUNT } from '../server/artists';
 import { gameInput } from './helpers';
 
 let database: DatabaseSync;
@@ -28,13 +29,13 @@ afterEach(() => {
 describe('deterministic world and persistence', () => {
   it('creates the complete initial relational world', () => {
     const save = createGame(database, gameInput('world-counts'));
-    const expected = { properties: 30, artworks: 10240 + PRINT_EDITION_TOTAL, collectors: 1000, competitors: 40, auctions: 24 };
+    const expected = { properties: 30, artworks: 10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT, collectors: 1000, competitors: 40, auctions: 24 };
     for (const [table, count] of Object.entries(expected)) {
       const row = database.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE save_id = ?`).get(save.id) as Row;
       expect(Number(row.count), table).toBe(count);
     }
     const fictional = database.prepare('SELECT COUNT(*) AS count FROM artists WHERE save_id = ? AND is_fictional = 1').get(save.id) as Row;
-    expect(Number(fictional.count)).toBe(1000);
+    expect(Number(fictional.count)).toBe(1000 + EMERGING_ARTIST_COUNT);
     const museum = database.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'museum'").get(save.id) as Row;
     expect(Number(museum.count)).toBe(240);
     const artists = database.prepare('SELECT COUNT(*) AS count FROM artists WHERE save_id = ?').get(save.id) as Row;
@@ -110,12 +111,12 @@ describe('deterministic world and persistence', () => {
 
   it('generates unique titles and distinct deterministic scenes across the catalogue', () => {
     const save = createGame(database, gameInput('presentation-diversity'));
-    const titleCounts = database.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND category <> '${PRINT_CATEGORY}'`).get(save.id) as Row;
+    const titleCounts = database.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND category <> '${PRINT_CATEGORY}' AND id NOT LIKE '%-emerging-artist-%'`).get(save.id) as Row;
     expect(Number(titleCounts.total)).toBe(10000);
     expect(Number(titleCounts.unique_titles)).toBe(10000);
-    const titles = database.prepare(`SELECT title FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND category <> '${PRINT_CATEGORY}'`).all(save.id).map((row) => String((row as Row).title));
+    const titles = database.prepare(`SELECT title FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND category <> '${PRINT_CATEGORY}' AND id NOT LIKE '%-emerging-artist-%'`).all(save.id).map((row) => String((row as Row).title));
     expect(new Set(titles.map((title) => title.split(' — ')[0])).size).toBe(10000);
-    const numberedTitles = database.prepare(`SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND category <> '${PRINT_CATEGORY}' AND title GLOB '* [0-9][0-9][0-9][0-9]'`).get(save.id) as Row;
+    const numberedTitles = database.prepare(`SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'procedural' AND category <> '${PRINT_CATEGORY}' AND id NOT LIKE '%-emerging-artist-%' AND title GLOB '* [0-9][0-9][0-9][0-9]'`).get(save.id) as Row;
     expect(Number(numberedTitles.count)).toBe(0);
     const scenes = database.prepare("SELECT image_scene, COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'procedural' GROUP BY image_scene").all(save.id) as Row[];
     expect(scenes).toHaveLength(11);
@@ -205,10 +206,14 @@ describe('deterministic world and persistence', () => {
       expect(String(legacy.title)).toContain('studio su carta');
       const museumCount = reopened.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND image_mode = 'museum'").get(save.id) as Row;
       expect(Number(museumCount.count)).toBe(240);
-      const counts = reopened.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles, SUM(CASE WHEN presentation_version = ${ARTWORK_PRESENTATION_VERSION} AND image_scene <> '' THEN 1 ELSE 0 END) AS migrated FROM artworks WHERE save_id = ?`).get(save.id) as Row;
+      const counts = reopened.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT title) AS unique_titles, SUM(CASE WHEN presentation_version = ${ARTWORK_PRESENTATION_VERSION} AND image_scene <> '' THEN 1 ELSE 0 END) AS migrated FROM artworks WHERE save_id = ? AND id NOT LIKE '%-emerging-artist-%'`).get(save.id) as Row;
       expect(Number(counts.total)).toBe(10240 + PRINT_EDITION_TOTAL);
       expect(Number(counts.unique_titles)).toBe(10235 + PRINT_EDITIONS.length);
       expect(Number(counts.migrated)).toBe(10230 + PRINT_EDITION_TOTAL);
+      const emerging = reopened.prepare('SELECT COUNT(*) AS count FROM artists WHERE save_id = ? AND emerging = 1').get(save.id) as Row;
+      expect(Number(emerging.count)).toBe(10);
+      const emergingWorks = reopened.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND id LIKE '%-emerging-artist-%' AND availability = 'market'").get(save.id) as Row;
+      expect(Number(emergingWorks.count)).toBeGreaterThanOrEqual(20);
       const printsAfterMigration = reopened.prepare('SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND category = ?').get(save.id, PRINT_CATEGORY) as Row;
       expect(Number(printsAfterMigration.count)).toBe(PRINT_EDITION_TOTAL);
       reopened.close();
@@ -251,7 +256,7 @@ describe('deterministic world and persistence', () => {
       expect(dashboard.save.gameDate).toBe('2025-01-13');
       expect(dashboard.reports).toHaveLength(1);
       const valuations = reopened.prepare('SELECT COUNT(*) AS count FROM artwork_valuations WHERE save_id = ?').get(saveId) as Row;
-      expect(Number(valuations.count)).toBe(2 * (10240 + PRINT_EDITION_TOTAL));
+      expect(Number(valuations.count)).toBe(2 * (10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT));
       reopened.close();
     } finally {
       rmSync(directory, { recursive: true, force: true });

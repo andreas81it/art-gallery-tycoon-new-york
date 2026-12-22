@@ -65,6 +65,8 @@ export function mapArtwork(row: Row): Artwork {
     id: String(row.id),
     artistId: String(row.artist_id),
     artistName: String(row.artist_name ?? ''),
+    artistEmerging: row.artist_emerging === undefined ? undefined : Boolean(row.artist_emerging),
+    artistPotential: row.artist_potential === undefined ? undefined : Number(row.artist_potential),
     title: String(row.title),
     year: Number(row.year),
     dateLabel: row.date_label === null ? null : String(row.date_label),
@@ -108,12 +110,14 @@ export function mapArtwork(row: Row): Artwork {
   };
 }
 
-export function mapArtist(row: Row): Artist {
+export function mapArtist(row: Row, referenceYear?: number): Artist {
+  const birthYear = Number(row.birth_year);
+  const deathYear = row.death_year === null || row.death_year === undefined ? null : Number(row.death_year);
   return {
     id: String(row.id),
     name: String(row.name),
-    birthYear: Number(row.birth_year),
-    deathYear: row.death_year === null ? null : Number(row.death_year),
+    birthYear,
+    deathYear,
     nationality: String(row.nationality),
     biography: String(row.biography),
     movement: String(row.movement),
@@ -128,6 +132,15 @@ export function mapArtist(row: Row): Artist {
     license: row.license === null || row.license === undefined ? null : String(row.license),
     externalId: row.external_id === null || row.external_id === undefined ? null : String(row.external_id),
     artworkCount: row.artwork_count === undefined ? undefined : Number(row.artwork_count),
+    sex: String(row.sex ?? ''),
+    interests: String(row.interests ?? ''),
+    character: String(row.character ?? ''),
+    potential: Number(row.potential ?? 50),
+    artStyle: String(row.art_style ?? ''),
+    emerging: Boolean(row.emerging ?? 0),
+    city: String(row.city ?? ''),
+    education: String(row.education ?? ''),
+    age: deathYear !== null ? deathYear - birthYear : referenceYear !== undefined ? referenceYear - birthYear : null,
   };
 }
 

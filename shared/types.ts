@@ -104,6 +104,17 @@ export interface GalleryPlan {
   installations: GalleryInstallation[];
 }
 
+export interface ArtistContract {
+  id: string;
+  artistId: string;
+  startWeek: number;
+  endWeek: number;
+  years: number;
+  fee: number;
+  status: string;
+  weeksRemaining: number;
+}
+
 export interface Artist {
   id: string;
   name: string;
@@ -123,6 +134,16 @@ export interface Artist {
   license: string | null;
   externalId: string | null;
   artworkCount?: number;
+  sex: string;
+  interests: string;
+  character: string;
+  potential: number;
+  artStyle: string;
+  emerging: boolean;
+  city: string;
+  education: string;
+  age: number | null;
+  activeContract?: ArtistContract | null;
 }
 
 export type ArtworkScene = 'ritratto' | 'figura' | 'paesaggio' | 'citta' | 'interno' | 'natura-morta' | 'animale' | 'astratto' | 'concettuale' | 'generativo' | 'scultura' | 'fotografia' | 'design' | 'documento';
@@ -163,6 +184,8 @@ export interface Artwork {
   id: string;
   artistId: string;
   artistName: string;
+  artistEmerging?: boolean;
+  artistPotential?: number;
   title: string;
   year: number;
   dateLabel: string | null;

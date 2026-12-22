@@ -18,6 +18,7 @@ import { mapSave } from './mappers.js';
 import { ARTWORK_PRESENTATION_VERSION, reserveArtworkTitle, selectArtworkScene } from './artwork-presentation.js';
 import { importMuseumCollection } from './museum-collection.js';
 import { seedPrintEditions } from './print-editions.js';
+import { ensureEmergingArtists } from './artists.js';
 
 const CONDITIONS = ['Eccellente', 'Ottime', 'Buone', 'Da restaurare'];
 
@@ -56,6 +57,7 @@ export function createGame(database: DatabaseSync, input: NewGameInput): SaveSum
     seedWorld(database, id, input);
     importMuseumCollection(database, id);
     seedPrintEditions(database, id);
+    ensureEmergingArtists(database, id);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');

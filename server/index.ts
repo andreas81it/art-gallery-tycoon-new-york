@@ -26,6 +26,7 @@ import { getInstallations, getStaff, INSTALLATION_CATALOG } from './operations.j
 import { attemptRecovery, getConservation, getRestorationQuote } from './conservation.js';
 import { assignArtworkToFloor, assignInstallationToFloor, removeArtworkPlacement, saveInstallationSpot } from './spatial.js';
 import { eventQuoteForProperty, listEvents, mapEvent } from './events.js';
+import { contractFeePerYear, getActiveContract, mapContract } from './artists.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -344,7 +345,8 @@ export function createApp(database: DatabaseSync) {
       newest: 'a.year DESC, a.title ASC',
     }[String(request.query.sort ?? 'title') as 'title'] ?? 'a.title ASC';
     const rows = database.prepare(`
-      SELECT a.*, ar.name AS artist_name, ar.is_fictional AS artist_fictional ${from} WHERE ${where}
+      SELECT a.*, ar.name AS artist_name, ar.is_fictional AS artist_fictional,
+        ar.emerging AS artist_emerging, ar.potential AS artist_potential ${from} WHERE ${where}
       ORDER BY ${sort} LIMIT ? OFFSET ?
     `).all(...parameters, pageSize, offset) as Row[];
     response.json(paginated(rows.map(mapArtwork), total, page, pageSize));
@@ -401,7 +403,9 @@ export function createApp(database: DatabaseSync) {
       if (artwork.availability !== 'market' || artwork.owner === 'player' || artwork.asking_price === null || artwork.condition_status !== 'ok') {
         throw new ApiError(409, 'Questa opera non è acquistabile dal market desk');
       }
-      const price = Number(artwork.asking_price);
+      const contract = getActiveContract(database, saveId, String(artwork.artist_id), Number(save.week));
+      const listPrice = Number(artwork.asking_price);
+      const price = contract ? Math.round(listPrice * 0.8 * 100) / 100 : listPrice;
       if (Number(save.cash) < price) throw new ApiError(400, 'Liquidità insufficiente per completare l’acquisto');
       database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(price, new Date().toISOString(), saveId);
       database.prepare(`
@@ -410,7 +414,7 @@ export function createApp(database: DatabaseSync) {
       `).run(String(save.gallery_name), price, artworkId, saveId);
       database.prepare('UPDATE competitors SET cash = cash + ? WHERE save_id = ? AND name = ?').run(price, saveId, String(artwork.owner));
       insertTransaction(database, saveId, Number(save.week), String(save.game_date), 'artwork_purchase', -price, String(artwork.owner), `Acquisto: ${artwork.title}`, artworkId);
-      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Acquisizioni', `${artwork.title} entra in galleria`, `Acquisto di ${price.toLocaleString('en-US')} USD da ${artwork.owner}.`, 'positive');
+      insertNews(database, saveId, Number(save.week), String(save.game_date), 'Acquisizioni', `${artwork.title} entra in galleria`, `Acquisto di ${price.toLocaleString('en-US')} USD da ${artwork.owner}${contract ? ' con sconto esclusiva del 20%' : ''}.`, 'positive');
     });
     response.json({ dashboard: getDashboard(database, saveId), artwork: getArtwork(database, saveId, artworkId) });
   });
@@ -460,7 +464,8 @@ export function createApp(database: DatabaseSync) {
   });
 
   app.get('/api/saves/:saveId/artists', (request, response) => {
-    requireSave(database, request.params.saveId);
+    const save = requireSave(database, request.params.saveId);
+    const referenceYear = Number(String(save.game_date).slice(0, 4)) || undefined;
     const { page, pageSize, offset } = pageParameters(request.query);
     const conditions = ['ar.save_id = ?'];
     const parameters: SqlValue[] = [request.params.saveId];
@@ -472,14 +477,76 @@ export function createApp(database: DatabaseSync) {
       conditions.push('ar.category = ?');
       parameters.push(String(request.query.category));
     }
+    if (request.query.emerging === '1') {
+      conditions.push('ar.emerging = 1');
+    }
     const where = conditions.join(' AND ');
     const total = Number((database.prepare(`SELECT COUNT(*) AS count FROM artists ar WHERE ${where}`).get(...parameters) as Row).count);
     const rows = database.prepare(`
       SELECT ar.*, COUNT(a.id) AS artwork_count FROM artists ar
       LEFT JOIN artworks a ON a.artist_id = ar.id
-      WHERE ${where} GROUP BY ar.id ORDER BY ar.reputation DESC, ar.name LIMIT ? OFFSET ?
+      WHERE ${where} GROUP BY ar.id ORDER BY ar.emerging DESC, ar.reputation DESC, ar.name LIMIT ? OFFSET ?
     `).all(...parameters, pageSize, offset) as Row[];
-    response.json(paginated(rows.map(mapArtist), total, page, pageSize));
+    const week = Number(save.week);
+    response.json(paginated(rows.map((row) => ({
+      ...mapArtist(row, referenceYear),
+      activeContract: mapContract(getActiveContract(database, String(save.id), String(row.id), week), week),
+    })), total, page, pageSize));
+  });
+
+  app.get('/api/saves/:saveId/artists/:artistId', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    const saveId = String(save.id);
+    const artistId = String(request.params.artistId);
+    const row = database.prepare('SELECT ar.*, (SELECT COUNT(*) FROM artworks a WHERE a.artist_id = ar.id) AS artwork_count FROM artists ar WHERE ar.id = ? AND ar.save_id = ?').get(artistId, saveId) as Row | undefined;
+    if (!row) throw new ApiError(404, 'Artista non trovato');
+    const referenceYear = Number(String(save.game_date).slice(0, 4)) || undefined;
+    const week = Number(save.week);
+    const artworks = database.prepare(`
+      SELECT a.*, ar.name AS artist_name, ar.emerging AS artist_emerging, ar.potential AS artist_potential
+      FROM artworks a JOIN artists ar ON ar.id = a.artist_id
+      WHERE a.artist_id = ? AND a.save_id = ? ORDER BY a.year DESC, a.title LIMIT 60
+    `).all(artistId, saveId) as Row[];
+    const contract = getActiveContract(database, saveId, artistId, week);
+    response.json({
+      artist: { ...mapArtist(row, referenceYear), activeContract: mapContract(contract, week) },
+      artworks: artworks.map(mapArtwork),
+      contractOffer: row.emerging && !contract ? {
+        feePerYear: contractFeePerYear(row),
+        feeByYears: [1, 2, 3, 4, 5].map((years) => ({ years, fee: Math.round(contractFeePerYear(row) * years * 100) / 100 })),
+      } : null,
+    });
+  });
+
+  app.post('/api/saves/:saveId/artists/:artistId/contract', (request, response) => {
+    const saveId = String(request.params.saveId);
+    const artistId = String(request.params.artistId);
+    const years = Number(request.body?.years);
+    if (!Number.isInteger(years) || years < 1 || years > 5) {
+      throw new ApiError(400, 'La durata del contratto deve essere tra 1 e 5 anni');
+    }
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const artist = database.prepare('SELECT * FROM artists WHERE id = ? AND save_id = ?').get(artistId, saveId) as Row | undefined;
+      if (!artist) throw new ApiError(404, 'Artista non trovato');
+      if (!artist.emerging) throw new ApiError(409, 'I contratti in esclusiva sono riservati agli artisti emergenti');
+      const week = Number(save.week);
+      if (getActiveContract(database, saveId, artistId, week)) {
+        throw new ApiError(409, 'Esiste già un contratto in esclusiva attivo per questo artista');
+      }
+      const fee = Math.round(contractFeePerYear(artist) * years * 100) / 100;
+      if (Number(save.cash) < fee) throw new ApiError(400, 'Liquidità insufficiente per stipulare il contratto');
+      const weeks = years * 48;
+      database.prepare('UPDATE saves SET cash = cash - ?, updated_at = ? WHERE id = ?').run(fee, new Date().toISOString(), saveId);
+      database.prepare(`
+        INSERT INTO artist_contracts (id, save_id, artist_id, start_week, end_week, years, fee, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)
+      `).run(`${saveId}-contract-${artistId}-${week}`, saveId, artistId, week, week + weeks, years, fee, new Date().toISOString());
+      database.prepare('UPDATE artists SET reputation = MIN(100, reputation + 4), popularity = MIN(100, popularity + 5) WHERE id = ? AND save_id = ?').run(artistId, saveId);
+      insertTransaction(database, saveId, week, String(save.game_date), 'artist_contract', -fee, String(artist.name), `Contratto in esclusiva ${years} ann${years === 1 ? 'o' : 'i'}: ${artist.name}`, null);
+      insertNews(database, saveId, week, String(save.game_date), 'Artisti', `Exclusiva firmata con ${artist.name}`, `Contratto di ${years} ann${years === 1 ? 'o' : 'i'} per ${fee.toLocaleString('en-US')} USD. Le sue opere saranno riservate alla tua galleria e il suo valore potrà crescere.`, 'positive');
+    });
+    response.json({ dashboard: getDashboard(database, saveId) });
   });
 
   app.get('/api/saves/:saveId/auctions', (request, response) => {

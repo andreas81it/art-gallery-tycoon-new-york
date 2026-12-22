@@ -264,33 +264,35 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       if (!roomGroup) return;
       const { room, artwork } = placement;
       const point = placementPosition(placement);
-      const localX = point.x - room.x;
+      const anchor = new THREE.Group();
+      anchor.position.set(point.x - room.x, 0, point.z - room.z);
+      anchor.rotation.y = point.rotationY;
+      roomGroup.add(anchor);
       if (artwork.category === 'Scultura') {
-        addCylinder(roomGroup, 0.38, 0.75, '#d8d2c5', localX, 0.38, 0.25);
+        addCylinder(anchor, 0.38, 0.75, '#d8d2c5', 0, 0.38, 0);
         if (artwork.imageMode === 'museum') {
           const material = standard('#f4f0e7', { side: THREE.DoubleSide, roughness: 0.85 });
           const picture = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 1.25), material);
-          picture.position.set(localX, 1.42, 0.25);
-          roomGroup.add(picture);
+          picture.position.set(0, 1.42, 0.02);
+          anchor.add(picture);
           loadTexture(artwork, material);
           const plaque = makeLabel(artwork.title, artwork.artistName);
-          plaque.position.set(localX, 2.18, 0.25);
+          plaque.position.set(0, 2.18, 0.02);
           plaque.scale.set(1.5, 0.38, 1);
-          roomGroup.add(plaque);
+          anchor.add(plaque);
         } else {
           const sculpture = createSculpture(artwork);
-          sculpture.position.set(localX, 0, 0.25);
-          roomGroup.add(sculpture);
+          sculpture.position.set(0, 0, 0);
+          anchor.add(sculpture);
         }
         return;
       }
       const frameWidth = Math.min(1.25, room.width * 0.32);
-      const frameZ = -room.depth / 2 + 0.14;
-      addBox(roomGroup, frameWidth + 0.12, 1.12, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', localX, 0.72, frameZ, { metalness: 0.35, roughness: 0.4 });
+      addBox(anchor, frameWidth + 0.12, 1.12, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', 0, 1.35, 0, { metalness: 0.35, roughness: 0.4 });
       const material = standard('#ffffff', { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
       const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameWidth, 0.96), material);
-      picture.position.set(localX, 0.72, frameZ + 0.05);
-      roomGroup.add(picture);
+      picture.position.set(0, 1.35, 0.05);
+      anchor.add(picture);
       loadTexture(artwork, material);
     });
 
