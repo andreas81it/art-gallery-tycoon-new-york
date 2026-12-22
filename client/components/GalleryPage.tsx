@@ -3,7 +3,7 @@ import { Building2, Images, MapPin, Move, Trash2 } from 'lucide-react';
 import type { Artwork, GalleryInstallation, GalleryPlan, GalleryRoom, Paginated } from '../../shared/types';
 import type { GamePageProps } from '../lib/page';
 import { api } from '../lib/api';
-import { planExhibitionCapacity, type FloorSelection } from '../lib/gallery-placement';
+import { type FloorSelection } from '../lib/gallery-placement';
 import { GalleryScene } from './GalleryScene';
 import { FloorPlanPanel } from './FloorPlan';
 import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
@@ -59,7 +59,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
       floorLevel: floor.level,
       floorName: floor.name,
       room,
-      freeSlots: Math.max(0, room.exhibitionCapacity - plan.placements.filter((placement) => placement.room.id === room.id).length),
+      freeSlots: room.freeSlots ?? Math.max(0, room.exhibitionCapacity - plan.placements.filter((placement) => placement.room.id === room.id).length),
     })));
   }, [plan]);
 
@@ -173,7 +173,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
           const value = destinationFor(key, current);
           return <article key={installation.id}><strong>{installation.name}</strong><span>{current ? `Piano ${installation.floorLevel} · ${installation.roomName}` : 'Da collocare'}</span><small>{installation.width} × {installation.depth} m · −{installation.capacityCost} slot</small><div className="artwork-move-controls">{roomSelect(key, value, busyId === installation.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId)}<button className="button button-outline button-small" disabled={busyId === installation.id || !value} onClick={() => void locateInstallation(installation)}><Move size={13} /> {current ? 'Sposta' : 'Colloca'}</button></div></article>;
         })}</div>}</section>
-        <section className="panel gallery-inventory"><header className="panel-header"><div><span className="eyebrow">INSTALLAZIONE CORRENTE</span><h3>Opere e assegnazioni</h3></div><span>{placements.length} nella vista · {inventory.total} in inventario · capienza libera totale {Math.max(0, planExhibitionCapacity(plan) - plan.placements.length)}</span></header>{inventory.items.some((artwork) => artwork.availability === 'market') && <div className="gallery-bulk-actions"><p>Alcune tue opere risultano in vendita sul market: per questo non compaiono nel render 3D. Puoi ritirarle tutte e tornarle a esporre in galleria.</p><button className="button button-primary button-small" disabled={busyId === 'unlist-all'} onClick={() => setConfirmUnlistAll(true)}>Ritira tutte le inserzioni ed esponi in galleria</button></div>}{inventory.items.length === 0 ? <EmptyState icon={<Images size={24} />} title="Le sale sono ancora vuote" description="Le opere acquistate saranno distribuite nelle sale espositive secondo la capienza della planimetria." action={<button className="button button-primary" onClick={() => navigate('market')}>Acquista la prima opera</button>} /> : <>
+        <section className="panel gallery-inventory"><header className="panel-header"><div><span className="eyebrow">INSTALLAZIONE CORRENTE</span><h3>Opere e assegnazioni</h3></div><span>{placements.length} nella vista · {inventory.total} in inventario · posti liberi totali {roomDestinations.reduce((total, item) => total + item.freeSlots, 0)}</span></header>{inventory.items.some((artwork) => artwork.availability === 'market') && <div className="gallery-bulk-actions"><p>Alcune tue opere risultano in vendita sul market: per questo non compaiono nel render 3D. Puoi ritirarle tutte e tornarle a esporre in galleria.</p><button className="button button-primary button-small" disabled={busyId === 'unlist-all'} onClick={() => setConfirmUnlistAll(true)}>Ritira tutte le inserzioni ed esponi in galleria</button></div>}{inventory.items.length === 0 ? <EmptyState icon={<Images size={24} />} title="Le sale sono ancora vuote" description="Le opere acquistate saranno distribuite nelle sale espositive secondo la capienza della planimetria." action={<button className="button button-primary" onClick={() => navigate('market')}>Acquista la prima opera</button>} /> : <>
           <div className="gallery-artwork-strip">{inventory.items.map((artwork) => {
             const placement = plan.placements.find((item) => item.artwork.id === artwork.id);
             const key = `artwork:${artwork.id}`;

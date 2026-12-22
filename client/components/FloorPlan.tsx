@@ -32,7 +32,9 @@ export function FloorPlanSvg({ floor, placements, installations }: { floor: Gall
         return <rect key={installation.id} x={room.x + installation.x - installation.width / 2} y={room.z + installation.z - installation.depth / 2} width={installation.width} height={installation.depth} className={cx('floor-plan-installation', !installation.active && 'inactive')}><title>{installation.name} · {installation.width} × {installation.depth} m · −{installation.capacityCost} slot</title></rect>;
       })}
       {placements.filter((placement) => placement.floor.id === floor.id).map((placement) => {
-        const point = placementPosition(placement);
+        const roomPlacements = placements.filter((item) => item.room.id === placement.room.id);
+        const index = Math.max(0, roomPlacements.findIndex((item) => item.artwork.id === placement.artwork.id));
+        const point = placementPosition({ ...placement, slot: index }, roomPlacements.length);
         return <circle key={placement.artwork.id} cx={point.x} cy={point.z} r="0.13" className="floor-plan-artwork-dot"><title>{placement.artwork.title} · {placement.room.name}</title></circle>;
       })}
     </svg>

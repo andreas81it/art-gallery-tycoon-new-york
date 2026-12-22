@@ -211,7 +211,7 @@ describe('deterministic world and persistence', () => {
       expect(Number(counts.unique_titles)).toBe(10235 + PRINT_EDITIONS.length);
       expect(Number(counts.migrated)).toBe(10230 + PRINT_EDITION_TOTAL);
       const emerging = reopened.prepare('SELECT COUNT(*) AS count FROM artists WHERE save_id = ? AND emerging = 1').get(save.id) as Row;
-      expect(Number(emerging.count)).toBe(10);
+      expect(Number(emerging.count)).toBe(EMERGING_ARTIST_COUNT);
       const emergingWorks = reopened.prepare("SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND id LIKE '%-emerging-artist-%' AND availability = 'market'").get(save.id) as Row;
       expect(Number(emergingWorks.count)).toBeGreaterThanOrEqual(20);
       const printsAfterMigration = reopened.prepare('SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND category = ?').get(save.id, PRINT_CATEGORY) as Row;

@@ -83,6 +83,7 @@ export interface GalleryRoom {
   wallColor: string;
   floorColor: string;
   exhibitionCapacity: number;
+  freeSlots?: number;
   position: number;
 }
 

@@ -4,7 +4,7 @@ import { createRandom, pick } from '../shared/rng.js';
 import type { Row } from './db.js';
 import { mapArtwork, mapProperty } from './mappers.js';
 import { getInstallations, scheduleFromRow } from './operations.js';
-import { effectiveRoomCapacity, ensureArtworkPlacements, repairInstallationPlacements } from './spatial.js';
+import { effectiveRoomCapacity, ensureArtworkPlacements, repairInstallationPlacements, roomFreeSlots } from './spatial.js';
 
 const ROOM_TYPES: GalleryRoomType[] = ['exhibition', 'exhibition', 'vip', 'office', 'storage', 'restoration', 'archive', 'events', 'media', 'meeting'];
 const ROOM_NAMES: Record<GalleryRoomType, string> = {
@@ -194,6 +194,7 @@ export function getGalleryPlan(database: DatabaseSync, saveId: string, playerPro
       wallColor: String(room.wall_color),
       floorColor: String(room.floor_color),
       exhibitionCapacity: effectiveRoomCapacity(database, room),
+      freeSlots: roomFreeSlots(database, room),
       position: Number(room.position),
     }));
     return {

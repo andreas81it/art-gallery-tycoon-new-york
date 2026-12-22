@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Box, Focus, Rotate3D } from 'lucide-react';
 import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, GalleryRoom } from '../../shared/types';
 import { api } from '../lib/api';
-import { placementPosition, type FloorSelection } from '../lib/gallery-placement';
+import { artworkRealSize, placementPosition, type FloorSelection } from '../lib/gallery-placement';
 
 function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
@@ -263,35 +263,48 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       const roomGroup = roomGroups.get(placement.room.id);
       if (!roomGroup) return;
       const { room, artwork } = placement;
-      const point = placementPosition(placement);
+      const roomPlacements = placements.filter((item) => item.room.id === room.id);
+      const index = Math.max(0, roomPlacements.findIndex((item) => item.artwork.id === artwork.id));
+      const point = placementPosition({ ...placement, slot: index }, roomPlacements.length);
       const anchor = new THREE.Group();
       anchor.position.set(point.x - room.x, 0, point.z - room.z);
       anchor.rotation.y = point.rotationY;
       roomGroup.add(anchor);
+      const ceiling = Math.max(2.2, room.height);
       if (artwork.category === 'Scultura') {
-        addCylinder(anchor, 0.38, 0.75, '#d8d2c5', 0, 0.38, 0);
+        const sculptureScale = Math.min(1.25, Math.max(0.45, (ceiling - 0.5) / 2.4));
+        const sculptureGroup = new THREE.Group();
+        sculptureGroup.scale.setScalar(sculptureScale);
+        anchor.add(sculptureGroup);
+        addCylinder(sculptureGroup, 0.38, 0.75, '#d8d2c5', 0, 0.38, 0);
         if (artwork.imageMode === 'museum') {
           const material = standard('#f4f0e7', { side: THREE.DoubleSide, roughness: 0.85 });
           const picture = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 1.25), material);
           picture.position.set(0, 1.42, 0.02);
-          anchor.add(picture);
+          sculptureGroup.add(picture);
           loadTexture(artwork, material);
           const plaque = makeLabel(artwork.title, artwork.artistName);
           plaque.position.set(0, 2.18, 0.02);
           plaque.scale.set(1.5, 0.38, 1);
-          anchor.add(plaque);
+          sculptureGroup.add(plaque);
         } else {
           const sculpture = createSculpture(artwork);
           sculpture.position.set(0, 0, 0);
-          anchor.add(sculpture);
+          sculptureGroup.add(sculpture);
         }
         return;
       }
-      const frameWidth = Math.min(1.25, room.width * 0.32);
-      addBox(anchor, frameWidth + 0.12, 1.12, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', 0, 1.35, 0, { metalness: 0.35, roughness: 0.4 });
+      const size = artworkRealSize(artwork);
+      const maxFrameH = Math.max(0.6, ceiling - 0.9);
+      const maxFrameW = Math.max(0.5, (point.wallLength / point.itemsOnWall) * 0.72);
+      const scale = Math.max(0.05, Math.min(2.2, maxFrameW / size.width, maxFrameH / size.height));
+      const frameW = Math.max(0.3, Math.min(maxFrameW, size.width * scale));
+      const frameH = Math.max(0.3, Math.min(maxFrameH, size.height * scale));
+      const centerY = Math.min(ceiling - frameH / 2 - 0.15, Math.max(frameH / 2 + 0.35, ceiling * 0.52));
+      addBox(anchor, frameW + 0.1, frameH + 0.1, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', 0, centerY, 0, { metalness: 0.35, roughness: 0.4 });
       const material = standard('#ffffff', { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
-      const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameWidth, 0.96), material);
-      picture.position.set(0, 1.35, 0.05);
+      const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameW, frameH), material);
+      picture.position.set(0, centerY, 0.05);
       anchor.add(picture);
       loadTexture(artwork, material);
     });

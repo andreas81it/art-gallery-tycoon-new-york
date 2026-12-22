@@ -15,23 +15,41 @@ export function buildArtworkPlacements(plan: GalleryPlan, artworks: Artwork[], s
   })).filter((placement) => selectedFloor === 'all' || placement.floor.level === selectedFloor);
 }
 
-export function placementPosition(placement: ArtworkPlacement): { x: number; z: number; rotationY: number } {
+export interface PlacementPoint {
+  x: number;
+  z: number;
+  rotationY: number;
+  wallLength: number;
+  itemsOnWall: number;
+}
+
+export function placementPosition(placement: ArtworkPlacement, totalInRoom?: number): PlacementPoint {
   const { room, slot } = placement;
-  const capacity = Math.max(1, room.exhibitionCapacity);
-  const perWall = Math.max(1, Math.ceil(capacity / 4));
+  const count = Math.max(1, totalInRoom ?? room.exhibitionCapacity);
+  const perWall = Math.max(1, Math.ceil(count / 4));
   const wall = Math.min(3, Math.floor(slot / perWall));
   const indexOnWall = slot - wall * perWall;
-  const countOnWall = Math.max(1, Math.min(perWall, capacity - wall * perWall));
-  const t = (indexOnWall + 1) / (countOnWall + 1);
+  const itemsOnWall = Math.max(1, Math.min(perWall, count - wall * perWall));
+  const t = (indexOnWall + 1) / (itemsOnWall + 1);
   const inset = 0.3;
   const halfW = Math.max(0.5, room.width / 2 - inset);
   const halfD = Math.max(0.5, room.depth / 2 - inset);
-  if (wall === 0) return { x: room.x - halfW + 2 * halfW * t, z: room.z - halfD, rotationY: 0 };
-  if (wall === 1) return { x: room.x + halfW, z: room.z - halfD + 2 * halfD * t, rotationY: -Math.PI / 2 };
-  if (wall === 2) return { x: room.x + halfW - 2 * halfW * t, z: room.z + halfD, rotationY: Math.PI };
-  return { x: room.x - halfW, z: room.z + halfD - 2 * halfD * t, rotationY: Math.PI / 2 };
+  const wallLength = wall === 0 || wall === 2 ? room.width : room.depth;
+  if (wall === 0) return { x: room.x - halfW + 2 * halfW * t, z: room.z - halfD, rotationY: 0, wallLength, itemsOnWall };
+  if (wall === 1) return { x: room.x + halfW, z: room.z - halfD + 2 * halfD * t, rotationY: -Math.PI / 2, wallLength, itemsOnWall };
+  if (wall === 2) return { x: room.x + halfW - 2 * halfW * t, z: room.z + halfD, rotationY: Math.PI, wallLength, itemsOnWall };
+  return { x: room.x - halfW, z: room.z + halfD - 2 * halfD * t, rotationY: Math.PI / 2, wallLength, itemsOnWall };
 }
 
 export function planExhibitionCapacity(plan: GalleryPlan): number {
   return plan.floors.flatMap((floor) => floor.rooms).reduce((total, room) => total + room.exhibitionCapacity, 0);
+}
+
+export function artworkRealSize(artwork: Pick<Artwork, 'width' | 'height'>): { width: number; height: number } {
+  const normalize = (value: number): number => {
+    const dimension = Number(value);
+    if (!Number.isFinite(dimension) || dimension <= 0) return 1;
+    return dimension > 3 ? dimension / 100 : dimension;
+  };
+  return { width: normalize(artwork.width), height: normalize(artwork.height) };
 }

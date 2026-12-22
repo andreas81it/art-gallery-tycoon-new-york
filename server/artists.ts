@@ -26,6 +26,9 @@ const EDUCATION = ['Accademia di Belle Arti', 'Autodidatta', 'Master in Arti Vis
 const EMERGING_NAMES = [
   'Maya Okafor', 'Jonas Lindqvist', 'Sofía Herrera', 'Darius Cole', 'Lena Kowalski',
   'Mateo Rossi', 'Aisha Benali', 'Theo Nakamura', 'Ingrid Solberg', 'Kofi Mensah',
+  'Giulia Ferretti', 'Elijah Brooks', 'Nora Haddad', 'Lucas Moreau', 'Zara Ahmed',
+  'Finn O’Connor', 'Bianca Santos', 'Kaito Tanaka', 'Amara Diallo', 'Oliver Novak',
+  'Chiara Lombardi', 'Malik Johnson', 'Freya Nielsen', 'Diego Fuentes',
 ];
 const EMERGING_CATEGORIES = ['Pittura', 'Grafica', 'Arte digitale', 'Arte concettuale', 'Design e arti applicate'];
 const EMERGING_SCENES = ['astratto', 'figura', 'paesaggio', 'generativo', 'concettuale', 'design', 'interno', 'natura-morta'];
@@ -111,7 +114,8 @@ export function ensureEmergingArtists(database: DatabaseSync, saveId: string): v
     const potential = Math.round(52 + random() * 44);
     const reputation = Math.round(8 + random() * 20);
     const quotation = roundMoney(1400 + random() * 4200 + potential * 18);
-    const birthYear = gameYear - (24 + Math.floor(random() * 14));
+    const age = index < 4 ? 18 + (index % 3) : 18 + Math.floor(random() * 23);
+    const birthYear = gameYear - age;
     const sex = pick(random, ['F', 'M', 'X']);
     const interests = pickMany(random, INTERESTS, 3);
     const character = pickMany(random, CHARACTERS, 2);
