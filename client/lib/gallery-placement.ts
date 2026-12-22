@@ -47,9 +47,10 @@ export function planExhibitionCapacity(plan: GalleryPlan): number {
 
 export function artworkRealSize(artwork: Pick<Artwork, 'width' | 'height'>): { width: number; height: number } {
   const normalize = (value: number): number => {
-    const dimension = Number(value);
+    let dimension = Number(value);
     if (!Number.isFinite(dimension) || dimension <= 0) return 1;
-    return dimension > 3 ? dimension / 100 : dimension;
+    for (let step = 0; step < 3 && dimension > 4; step += 1) dimension /= 100;
+    return Math.min(4, Math.max(0.05, dimension));
   };
   return { width: normalize(artwork.width), height: normalize(artwork.height) };
 }

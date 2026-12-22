@@ -295,8 +295,8 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         return;
       }
       const size = artworkRealSize(artwork);
-      const maxFrameH = Math.max(0.6, ceiling - 0.9);
-      const maxFrameW = Math.max(0.5, (point.wallLength / point.itemsOnWall) * 0.72);
+      const maxFrameH = Math.max(0.6, Math.min(2.2, ceiling - 0.9));
+      const maxFrameW = Math.max(0.5, Math.min(2.4, (point.wallLength / point.itemsOnWall) * 0.72));
       const scale = Math.max(0.05, Math.min(1, maxFrameW / size.width, maxFrameH / size.height));
       const frameW = Math.max(0.3, Math.min(maxFrameW, size.width * scale));
       const frameH = Math.max(0.3, Math.min(maxFrameH, size.height * scale));

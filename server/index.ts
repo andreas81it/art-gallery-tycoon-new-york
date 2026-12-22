@@ -26,6 +26,7 @@ import { getInstallations, getStaff, INSTALLATION_CATALOG } from './operations.j
 import { attemptRecovery, getConservation, getRestorationQuote } from './conservation.js';
 import { assignArtworkToFloor, assignInstallationToFloor, removeArtworkPlacement, saveInstallationSpot } from './spatial.js';
 import { eventQuoteForProperty, listEvents, mapEvent } from './events.js';
+import { getEventExperience } from './event-experience.js';
 import { contractFeePerYear, getActiveContract, mapContract } from './artists.js';
 
 class ApiError extends Error {
@@ -774,6 +775,15 @@ export function createApp(database: DatabaseSync) {
   app.get('/api/saves/:saveId/events', (request, response) => {
     requireSave(database, request.params.saveId);
     response.json(listEvents(database, request.params.saveId));
+  });
+
+  app.get('/api/saves/:saveId/events/:eventId/experience', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    const eventRow = database.prepare('SELECT * FROM gallery_events WHERE id = ? AND save_id = ?').get(String(request.params.eventId), String(save.id)) as Row | undefined;
+    if (!eventRow) throw new ApiError(404, 'Evento non trovato');
+    const simulation = getEventExperience(database, String(save.id), String(request.params.eventId), Number(save.week));
+    if (!simulation) throw new ApiError(404, 'Esperienza evento non disponibile');
+    response.json({ event: mapEvent(eventRow), simulation });
   });
 
   app.post('/api/saves/:saveId/events/quote', (request, response) => {

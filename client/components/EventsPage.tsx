@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Clock3, Ticket, UsersRound } from 'lucide-react';
+import { CalendarDays, Clock3, Clapperboard, Ticket, UsersRound, Wine, UtensilsCrossed } from 'lucide-react';
 import type { EventConfiguration, EventQuote, GalleryEvent } from '../../shared/types';
 import { defaultEventConfiguration, EVENT_CATALOG } from '../../shared/event-catalog';
 import type { GamePageProps } from '../lib/page';
 import { api } from '../lib/api';
 import { cx, formatMoney } from '../lib/format';
 import { EmptyState, LoadingBlock } from './ui';
+import { EventSimulationModal } from './EventSimulationModal';
 
 const DAYS = [{ value: 1, label: 'Lun' }, { value: 2, label: 'Mar' }, { value: 3, label: 'Mer' }, { value: 4, label: 'Gio' }, { value: 5, label: 'Ven' }, { value: 6, label: 'Sab' }, { value: 0, label: 'Dom' }];
 
@@ -36,6 +37,7 @@ export function EventsPage({ dashboard, onDashboard, notify }: GamePageProps) {
   const [events, setEvents] = useState<GalleryEvent[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!property) return;
@@ -142,7 +144,19 @@ export function EventsPage({ dashboard, onDashboard, notify }: GamePageProps) {
         <aside className="panel event-quote-panel"><span className="eyebrow">PREVENTIVO LIVE</span><h3>{configuration.title || 'Configura il tuo evento'}</h3>{configuration.title.trim().length < 2 ? <p className="panel-note">Inserisci un titolo per calcolare costi ed effetti.</p> : !quote ? <LoadingBlock label={quoteError || 'Calcolo del preventivo'} /> : <><div className="quote-total"><span>Costo autorizzato</span><strong>{formatMoney(quote.totalCost)}</strong><small>Liquidità disponibile {formatMoney(dashboard.metrics.cash)}</small></div><dl className="quote-breakdown"><div><dt>Location e produzione</dt><dd>{formatMoney(quote.baseCost)}</dd></div><div><dt>Cibo</dt><dd>{formatMoney(quote.foodCost)}</dd></div><div><dt>Bevande</dt><dd>{formatMoney(quote.beverageCost)}</dd></div><div><dt>Personale evento</dt><dd>{formatMoney(quote.staffCost)}</dd></div></dl><div className="quote-effects"><span>Ospiti attesi <strong>{quote.expectedVisitors}</strong></span><span>Ricavo potenziale <strong>{formatMoney(quote.potentialRevenue)}</strong></span><span>Qualità <strong>{quote.qualityScore}/100</strong></span><span>Reputazione <strong>+{quote.reputationEffect}</strong></span><span>Popolarità <strong>+{quote.popularityEffect}</strong></span><span>Bonus vendite <strong>+{Math.round(quote.salesEffect * 100)}%</strong></span></div><button className="button button-primary button-large button-full" disabled={busy || dashboard.metrics.cash < quote.totalCost} onClick={() => void createEvent()}>Programma e addebita {formatMoney(quote.totalCost)}</button></>}{quoteError && <div className="form-error">{quoteError}</div>}</aside>
       </div>
 
-      <section className="panel events-list-panel"><header className="panel-header"><div><span className="eyebrow">PROGRAMMAZIONE</span><h3>Eventi della galleria</h3></div><span>{events?.length ?? 0} totali</span></header>{error && <div className="form-error">{error}</div>}{!events ? <LoadingBlock label="Caricamento eventi" /> : events.length === 0 ? <EmptyState title="Nessun evento programmato" description="Configura catering e bevande per creare il primo evento straordinario." /> : <div className="event-list">{events.map((event) => <article key={event.id} className={cx('event-list-item', event.status)}><div><span className="eyebrow">SETTIMANA {event.eventWeek} · PIANO {event.floorLevel} · {optionLabel(EVENT_CATALOG.types, event.eventType)}</span><h3>{event.title}</h3><p>{optionLabel(EVENT_CATALOG.foods, event.configuration.foodType)} · {optionLabel(EVENT_CATALOG.wineTypes, event.configuration.wineType)} · {optionLabel(EVENT_CATALOG.cocktails, event.configuration.cocktailType)} · {optionLabel(EVENT_CATALOG.champagne, event.configuration.champagneType)}</p></div><div><span>Costo</span><strong>{formatMoney(event.totalCost)}</strong></div><div><span>{event.status === 'completed' ? 'Partecipanti' : 'Ospiti attesi'}</span><strong>{event.actualVisitors ?? event.expectedVisitors}</strong></div><div><span>{event.status === 'completed' ? 'Ricavo' : 'Biglietto'}</span><strong>{formatMoney(event.status === 'completed' ? event.revenue : event.ticketPrice)}</strong></div><span className={cx('event-status', event.status)}>{event.status === 'planned' ? 'Programmato' : event.status === 'completed' ? 'Completato' : 'Annullato'}</span></article>)}</div>}</section>
+      <section className="panel events-list-panel"><header className="panel-header"><div><span className="eyebrow">PROGRAMMAZIONE</span><h3>Eventi della galleria</h3></div><span>{events?.length ?? 0} totali</span></header>{error && <div className="form-error">{error}</div>}{!events ? <LoadingBlock label="Caricamento eventi" /> : events.length === 0 ? <EmptyState title="Nessun evento programmato" description="Configura catering e bevande per creare il primo evento straordinario." /> : <div className="event-card-grid">{events.map((event) => {
+        const weeksToGo = event.eventWeek - dashboard.save.week;
+        const catering = [event.configuration.foodType, event.configuration.wineType, event.configuration.cocktailType, event.configuration.champagneType, event.configuration.softDrinkType].filter((key) => key && key !== 'none');
+        return <article key={event.id} className={cx('event-card', event.status)}>
+          <header><span className={cx('event-status', event.status)}>{event.status === 'planned' ? 'Programmato' : event.status === 'completed' ? 'Completato' : 'Annullato'}</span><span className="eyebrow">{optionLabel(EVENT_CATALOG.types, event.eventType)}</span></header>
+          <h3>{event.title}</h3>
+          <p className="event-card-meta">Settimana {event.eventWeek} · Piano {event.floorLevel === 0 ? 'terra' : event.floorLevel} · {event.status === 'planned' ? (weeksToGo > 0 ? `tra ${weeksToGo} settimane` : 'in corso') : `${event.actualVisitors ?? 0} partecipanti`}</p>
+          <div className="event-card-catering"><span><UtensilsCrossed size={13} /> {optionLabel(EVENT_CATALOG.foods, event.configuration.foodType)}</span><span><Wine size={13} /> {catering.length - 1 > 0 ? `${catering.length - 1} bevande` : optionLabel(EVENT_CATALOG.wineTypes, event.configuration.wineType)}</span></div>
+          <div className="event-card-numbers"><div><span>{event.status === 'completed' ? 'Partecipanti' : 'Ospiti attesi'}</span><strong>{event.actualVisitors ?? event.expectedVisitors}</strong></div><div><span>{event.status === 'completed' ? 'Ricavo' : 'Biglietto'}</span><strong>{formatMoney(event.status === 'completed' ? event.revenue : event.ticketPrice)}</strong></div><div><span>Costo</span><strong>{formatMoney(event.totalCost)}</strong></div></div>
+          <button className="button button-primary button-full" onClick={() => setSelectedEventId(event.id)}><Clapperboard size={15} /> {event.status === 'completed' ? 'Rivivi la simulazione 3D e il report' : 'Anteprima simulazione 3D'}</button>
+        </article>;
+      })}</div>}</section>
+      {selectedEventId && <EventSimulationModal saveId={saveId} eventId={selectedEventId} onClose={() => setSelectedEventId(null)} />}
     </div>
   );
 }
