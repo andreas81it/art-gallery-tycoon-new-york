@@ -1018,3 +1018,10 @@ tbody tr:hover { background: #f5f1e9; }
 .event-catering-row div { display: flex; flex-direction: column; gap: 2px; }
 .event-catering-row div:last-child { text-align: right; }
 .event-catering-row small { color: var(--muted); font-size: 11px; }
+.gallery-property-picker { margin-bottom: 14px; }
+.gallery-property-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.gallery-property-option { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); background: #fffdf8; text-align: left; cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
+.gallery-property-option:hover { border-color: #b79a67; }
+.gallery-property-option.active { border-color: #b79a67; box-shadow: 0 0 0 2px rgba(183, 154, 103, 0.25); background: #f7f2e8; }
+.gallery-property-option strong { font-size: 14px; }
+.gallery-property-option span { font-size: 12px; color: var(--muted); }

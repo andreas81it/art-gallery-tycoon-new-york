@@ -63,8 +63,10 @@ export function artworkSpaceCost(artwork: Pick<Artwork, 'width' | 'height'>): nu
   return 3;
 }
 
+export const GALLERY_VERTICAL_SCALE = 0.7;
+
 export function renderWallHeight(room: { height: number }): number {
   const height = Number(room.height);
-  if (!Number.isFinite(height) || height <= 0) return 3.2;
-  return Math.max(2.6, Math.min(height, 3.6));
+  const base = !Number.isFinite(height) || height <= 0 ? 3.2 : height;
+  return Math.max(1.9, Math.min(base, 3.6) * GALLERY_VERTICAL_SCALE);
 }
