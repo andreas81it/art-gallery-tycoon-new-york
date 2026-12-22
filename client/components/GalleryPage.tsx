@@ -3,7 +3,7 @@ import { Building2, Images, MapPin, Move, Trash2 } from 'lucide-react';
 import type { Artwork, GalleryInstallation, GalleryPlan, GalleryRoom, Paginated } from '../../shared/types';
 import type { GamePageProps } from '../lib/page';
 import { api } from '../lib/api';
-import { type FloorSelection } from '../lib/gallery-placement';
+import { artworkSpaceCost, type FloorSelection } from '../lib/gallery-placement';
 import { GalleryScene } from './GalleryScene';
 import { FloorPlanPanel } from './FloorPlan';
 import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
@@ -63,11 +63,13 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
     })));
   }, [plan]);
 
-  function destinationFor(key: string, current?: { floorLevel: number; roomId: string }): string {
+  function destinationFor(key: string, current?: { floorLevel: number; roomId: string }, requiredSlots = 1): string {
     const stored = destinations[key];
     if (stored) return stored;
     if (current) return destinationKey(current.floorLevel, current.roomId);
-    const first = roomDestinations.find((item) => item.freeSlots > 0) ?? roomDestinations[0];
+    const first = roomDestinations.find((item) => item.freeSlots >= requiredSlots)
+      ?? roomDestinations.find((item) => item.room.exhibitionCapacity > 0)
+      ?? roomDestinations[0];
     return first ? destinationKey(first.floorLevel, first.room.id) : '';
   }
 
@@ -81,7 +83,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
   async function move(artwork: Artwork) {
     if (!playerPropertyId || !plan) return;
     const current = plan.placements.find((placement) => placement.artwork.id === artwork.id);
-    const target = parseDestination(destinationFor(`artwork:${artwork.id}`, current ? { floorLevel: current.floor.level, roomId: current.room.id } : undefined));
+    const target = parseDestination(destinationFor(`artwork:${artwork.id}`, current ? { floorLevel: current.floor.level, roomId: current.room.id } : undefined, artworkSpaceCost(artwork)));
     if (!target) { notify('Seleziona una sala di destinazione', 'error'); return; }
     setBusyId(artwork.id);
     try {
@@ -113,7 +115,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
 
   async function locateInstallation(installation: GalleryInstallation) {
     if (!playerPropertyId) return;
-    const target = parseDestination(destinationFor(`installation:${installation.id}`, installation.floorLevel !== null && installation.roomId ? { floorLevel: installation.floorLevel, roomId: installation.roomId } : undefined));
+    const target = parseDestination(destinationFor(`installation:${installation.id}`, installation.floorLevel !== null && installation.roomId ? { floorLevel: installation.floorLevel, roomId: installation.roomId } : undefined, Math.max(1, installation.capacityCost)));
     if (!target) { notify('Seleziona una sala di destinazione', 'error'); return; }
     setBusyId(installation.id);
     try {
@@ -143,14 +145,16 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
     }
   }
 
-  function roomSelect(key: string, value: string, disabled: boolean, onChange: (value: string) => void, currentRoomId?: string) {
+  function roomSelect(key: string, value: string, disabled: boolean, onChange: (value: string) => void, currentRoomId?: string, requiredSlots = 1) {
     return <select aria-label={`Sala di destinazione ${key}`} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>{plan?.floors.map((floor) => {
       const rooms = roomDestinations.filter((item) => item.floorLevel === floor.level);
       if (rooms.length === 0) return null;
       return <optgroup key={floor.id} label={floor.name}>{rooms.map((item) => {
         const isCurrent = item.room.id === currentRoomId;
-        const full = item.freeSlots <= 0 && !isCurrent;
-        return <option key={item.room.id} value={destinationKey(item.floorLevel, item.room.id)} disabled={full}>{item.room.name} · {item.room.exhibitionCapacity > 0 ? `${item.freeSlots} slot liber${item.freeSlots === 1 ? 'o' : 'i'}` : 'nessuno slot espositivo'}{full ? ' · piena' : ''}</option>;
+        const available = item.freeSlots + (isCurrent ? requiredSlots : 0);
+        const full = available < requiredSlots && item.room.exhibitionCapacity > 0;
+        const noSpace = item.room.exhibitionCapacity <= 0;
+        return <option key={item.room.id} value={destinationKey(item.floorLevel, item.room.id)} disabled={full || noSpace}>{item.room.name} · {noSpace ? 'nessuno slot espositivo' : `${item.freeSlots} slot liber${item.freeSlots === 1 ? 'o' : 'i'}`}{full ? ` · servono ${requiredSlots} slot` : ''}</option>;
       })}</optgroup>;
     })}</select>;
   }
@@ -170,15 +174,16 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
         <section className="panel gallery-installation-list"><header className="panel-header"><div><span className="eyebrow">INGOMBRI REALI</span><h3>Strutture e collocamento</h3></div><span>{plan.installations.length} installazioni</span></header>{plan.installations.length === 0 ? <p className="panel-note">Nessuna struttura acquistata. Le trovi in Operations → Aree & strumenti: caffè letterari, salotti VIP, sicurezza e conservazione.</p> : <div>{plan.installations.map((installation) => {
           const current = installation.floorLevel !== null && installation.roomId ? { floorLevel: installation.floorLevel, roomId: installation.roomId } : undefined;
           const key = `installation:${installation.id}`;
-          const value = destinationFor(key, current);
-          return <article key={installation.id}><strong>{installation.name}</strong><span>{current ? `Piano ${installation.floorLevel} · ${installation.roomName}` : 'Da collocare'}</span><small>{installation.width} × {installation.depth} m · −{installation.capacityCost} slot</small><div className="artwork-move-controls">{roomSelect(key, value, busyId === installation.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId)}<button className="button button-outline button-small" disabled={busyId === installation.id || !value} onClick={() => void locateInstallation(installation)}><Move size={13} /> {current ? 'Sposta' : 'Colloca'}</button></div></article>;
+          const value = destinationFor(key, current, Math.max(1, installation.capacityCost));
+          return <article key={installation.id}><strong>{installation.name}</strong><span>{current ? `Piano ${installation.floorLevel} · ${installation.roomName}` : 'Da collocare'}</span><small>{installation.width} × {installation.depth} m · −{installation.capacityCost} slot</small><div className="artwork-move-controls">{roomSelect(key, value, busyId === installation.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId, Math.max(1, installation.capacityCost))}<button className="button button-outline button-small" disabled={busyId === installation.id || !value} onClick={() => void locateInstallation(installation)}><Move size={13} /> {current ? 'Sposta' : 'Colloca'}</button></div></article>;
         })}</div>}</section>
         <section className="panel gallery-inventory"><header className="panel-header"><div><span className="eyebrow">INSTALLAZIONE CORRENTE</span><h3>Opere e assegnazioni</h3></div><span>{placements.length} nella vista · {inventory.total} in inventario · posti liberi totali {roomDestinations.reduce((total, item) => total + item.freeSlots, 0)}</span></header>{inventory.items.some((artwork) => artwork.availability === 'market') && <div className="gallery-bulk-actions"><p>Alcune tue opere risultano in vendita sul market: per questo non compaiono nel render 3D. Puoi ritirarle tutte e tornarle a esporre in galleria.</p><button className="button button-primary button-small" disabled={busyId === 'unlist-all'} onClick={() => setConfirmUnlistAll(true)}>Ritira tutte le inserzioni ed esponi in galleria</button></div>}{inventory.items.length === 0 ? <EmptyState icon={<Images size={24} />} title="Le sale sono ancora vuote" description="Le opere acquistate saranno distribuite nelle sale espositive secondo la capienza della planimetria." action={<button className="button button-primary" onClick={() => navigate('market')}>Acquista la prima opera</button>} /> : <>
           <div className="gallery-artwork-strip">{inventory.items.map((artwork) => {
             const placement = plan.placements.find((item) => item.artwork.id === artwork.id);
             const key = `artwork:${artwork.id}`;
             const current = placement ? { floorLevel: placement.floor.level, roomId: placement.room.id } : undefined;
-            const value = destinationFor(key, current);
+            const spaceCost = artworkSpaceCost(artwork);
+            const value = destinationFor(key, current, spaceCost);
             const blockedReason = artwork.conditionStatus === 'under_restoration' || artwork.availability === 'restoration'
               ? 'In restauro: non esponibile'
               : artwork.conditionStatus === 'stolen' || artwork.availability === 'stolen'
@@ -191,8 +196,8 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
             const unavailable = blockedReason !== '';
             return <article className="gallery-artwork-item" key={artwork.id}>
               <button className="gallery-artwork-open" onClick={() => openArtwork(artwork.id)}><ArtworkImage saveId={saveId} artworkId={artwork.id} alt={artwork.title} loading="lazy" /><span>{artwork.title}</span></button>
-              <small>{placement ? `${placement.floor.name} · ${placement.room.name} · slot ${placement.slot + 1}` : unavailable ? blockedReason : artwork.availability === 'market' ? 'Tua inserzione sul market: premi Colloca per ritirarla ed esporla in sala' : artwork.availability === 'collection' ? 'In collezione: scegli una sala e premi Colloca per esporla' : 'Non collocata: scegli una sala e premi Colloca'}</small>
-              <div className="artwork-move-controls">{roomSelect(key, value, unavailable || busyId === artwork.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId)}<button className="button button-outline button-small" disabled={unavailable || busyId === artwork.id || !value} onClick={() => void move(artwork)}><Move size={13} /> {placement ? 'Sposta' : 'Colloca'}</button>{placement && <button className="button button-ghost button-small" aria-label={`Rimuovi ${artwork.title} dall’allestimento`} disabled={busyId === artwork.id} onClick={() => void unplace(artwork)}><Trash2 size={13} /> Rimuovi</button>}</div>
+              <small>{placement ? `${placement.floor.name} · ${placement.room.name} · occupa ${spaceCost} slot` : unavailable ? blockedReason : artwork.availability === 'market' ? 'Tua inserzione sul market: premi Colloca per ritirarla ed esporla in sala' : artwork.availability === 'collection' ? 'In collezione: scegli una sala e premi Colloca per esporla' : `Non collocata · occupa ${spaceCost} slot: scegli una sala e premi Colloca`}</small>
+              <div className="artwork-move-controls">{roomSelect(key, value, unavailable || busyId === artwork.id, (next) => setDestinations((currentDestinations) => ({ ...currentDestinations, [key]: next })), current?.roomId, spaceCost)}<button className="button button-outline button-small" disabled={unavailable || busyId === artwork.id || !value} onClick={() => void move(artwork)}><Move size={13} /> {placement ? 'Sposta' : 'Colloca'}</button>{placement && <button className="button button-ghost button-small" aria-label={`Rimuovi ${artwork.title} dall’allestimento`} disabled={busyId === artwork.id} onClick={() => void unplace(artwork)}><Trash2 size={13} /> Rimuovi</button>}</div>
             </article>;
           })}</div>
           {placements.length < inventory.items.length && <p className="panel-note">Le opere senza slot restano in inventario. Scegli piano e sala dalla lista di ogni opera e premi Colloca o Sposta; con Rimuovi l’opera torna in inventario liberando lo slot. Vendita, restauro e furto liberano automaticamente l’assegnazione.</p>}
