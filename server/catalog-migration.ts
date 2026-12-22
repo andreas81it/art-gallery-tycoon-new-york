@@ -45,6 +45,8 @@ export function migrateCatalogExtensions(database: DatabaseSync): void {
       WHERE condition_status IS NULL OR condition_status NOT IN ('ok', 'damaged', 'under_restoration', 'stolen')`).run();
     database.prepare(`UPDATE artworks SET availability = 'gallery'
       WHERE owner = 'player' AND (availability IS NULL OR availability NOT IN ('gallery', 'collection', 'market', 'auction', 'restoration', 'stolen'))`).run();
+    database.prepare(`UPDATE artworks SET availability = 'gallery'
+      WHERE owner = 'player' AND availability = 'market' AND asking_price IS NULL`).run();
 
     const saves = database.prepare('SELECT id, week FROM saves').all() as Row[];
     const indexStatement = database.prepare(`

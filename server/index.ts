@@ -242,13 +242,13 @@ export function createApp(database: DatabaseSync) {
       const artwork = database.prepare('SELECT * FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
       if (!artwork) throw new ApiError(404, 'Opera non trovata');
       const conditionStatus = String(artwork.condition_status ?? 'ok');
-      if (artwork.owner !== 'player' || !['gallery', 'collection'].includes(String(artwork.availability)) || !['ok', 'damaged'].includes(conditionStatus)) {
+      if (artwork.owner !== 'player' || !['gallery', 'collection', 'market'].includes(String(artwork.availability)) || !['ok', 'damaged'].includes(conditionStatus)) {
         throw new ApiError(409, 'Solo le tue opere disponibili e integre possono essere collocate in galleria');
       }
       createPropertyPlan(database, saveId, playerPropertyId);
       try {
         assignArtworkToFloor(database, saveId, playerPropertyId, artworkId, floorLevel, Number(save.week), roomId);
-        database.prepare("UPDATE artworks SET auto_place = 1, availability = 'gallery', location = ? WHERE id = ? AND save_id = ?").run(String(save.gallery_name), artworkId, saveId);
+        database.prepare("UPDATE artworks SET auto_place = 1, availability = 'gallery', asking_price = NULL, location = ? WHERE id = ? AND save_id = ?").run(String(save.gallery_name), artworkId, saveId);
       } catch (error) {
         if (error instanceof Error && error.message === 'FLOOR_NOT_FOUND') throw new ApiError(404, 'Piano non trovato');
         if (error instanceof Error && error.message === 'ROOM_NOT_FOUND') throw new ApiError(404, 'Sala non trovata nel piano scelto');
@@ -445,6 +445,16 @@ export function createApp(database: DatabaseSync) {
       if (result.changes === 0) throw new ApiError(409, 'L’opera non è una tua inserzione attiva');
     });
     response.json(getArtwork(database, saveId, artworkId));
+  });
+
+  app.post('/api/saves/:saveId/artworks/unlist-all', (request, response) => {
+    const saveId = request.params.saveId;
+    transaction(database, () => {
+      const save = requireSave(database, saveId);
+      database.prepare("UPDATE artworks SET availability = 'gallery', asking_price = NULL, location = ? WHERE save_id = ? AND owner = 'player' AND availability = 'market'")
+        .run(String(save.gallery_name), saveId);
+    });
+    response.json({ dashboard: getDashboard(database, saveId) });
   });
 
   app.get('/api/saves/:saveId/artists', (request, response) => {

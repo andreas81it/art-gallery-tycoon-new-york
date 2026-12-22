@@ -939,3 +939,5 @@ tbody tr:hover { background: #f5f1e9; }
 .artwork-edition-detail span { color: var(--muted); font-size: 10px; line-height: 1.5; }
 .gallery-installation-list article { display: grid; gap: 4px; }
 .gallery-installation-list .artwork-move-controls { margin-top: 6px; max-width: 420px; }
+.gallery-bulk-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 12px 0; padding: 12px 14px; border: 1px solid #d5c6a7; background: #f2ecdf; }
+.gallery-bulk-actions p { margin: 0; color: var(--muted); font-size: 11px; max-width: 640px; }
