@@ -25,6 +25,35 @@ export function effectiveRoomCapacity(database: DatabaseSync, room: Row): number
   return Math.max(0, Number(room.exhibition_capacity) - capacityCost(database, String(room.id)));
 }
 
+function normalizeDimension(value: number): number {
+  const dimension = Number(value);
+  if (!Number.isFinite(dimension) || dimension <= 0) return 1;
+  return dimension > 20 ? dimension / 100 : dimension;
+}
+
+export function artworkSpaceCost(artwork: { width: number; height: number }): number {
+  const width = normalizeDimension(artwork.width);
+  const height = normalizeDimension(artwork.height);
+  const area = Math.max(0.2, width * height);
+  if (area <= 2) return 1;
+  if (area <= 5) return 2;
+  return 3;
+}
+
+function occupiedSlots(database: DatabaseSync, roomId: string, excludedArtworkId?: string): Set<number> {
+  const rows = database.prepare(`
+    SELECT ap.slot, a.width, a.height FROM artwork_placements ap
+    JOIN artworks a ON a.id = ap.artwork_id
+    WHERE ap.room_id = ? AND ap.artwork_id <> ?
+  `).all(roomId, excludedArtworkId ?? '') as Row[];
+  const occupied = new Set<number>();
+  for (const row of rows) {
+    const cost = artworkSpaceCost({ width: Number(row.width), height: Number(row.height) });
+    for (let offset = 0; offset < cost; offset += 1) occupied.add(Number(row.slot) + offset);
+  }
+  return occupied;
+}
+
 export function findArtworkSlot(
   database: DatabaseSync,
   saveId: string,
@@ -32,6 +61,7 @@ export function findArtworkSlot(
   floorLevel: number,
   excludedArtworkId?: string,
   roomId?: string,
+  requiredSlots = 1,
 ): ArtworkSlot | null {
   const floor = database.prepare('SELECT * FROM gallery_floors WHERE save_id = ? AND player_property_id = ? AND level = ?').get(saveId, playerPropertyId, floorLevel) as Row | undefined;
   if (!floor) return null;
@@ -40,11 +70,14 @@ export function findArtworkSlot(
     : database.prepare('SELECT * FROM gallery_rooms WHERE floor_id = ? AND save_id = ? ORDER BY position').all(floor.id, saveId)) as Row[];
   for (const room of rooms) {
     const capacity = effectiveRoomCapacity(database, room);
-    if (capacity <= 0) continue;
-    const used = database.prepare('SELECT slot FROM artwork_placements WHERE room_id = ? AND artwork_id <> ?').all(room.id, excludedArtworkId ?? '') as Row[];
-    const occupied = new Set(used.map((row) => Number(row.slot)));
-    for (let slot = 0; slot < capacity; slot += 1) {
-      if (!occupied.has(slot)) return { floor, room, slot };
+    if (capacity < requiredSlots) continue;
+    const occupied = occupiedSlots(database, String(room.id), excludedArtworkId);
+    for (let slot = 0; slot + requiredSlots <= capacity; slot += 1) {
+      let free = true;
+      for (let offset = 0; offset < requiredSlots; offset += 1) {
+        if (occupied.has(slot + offset)) { free = false; break; }
+      }
+      if (free) return { floor, room, slot };
     }
   }
   return null;
@@ -65,7 +98,9 @@ export function assignArtworkToFloor(
     const roomExists = database.prepare('SELECT 1 AS present FROM gallery_rooms WHERE id = ? AND save_id = ? AND player_property_id = ?').get(roomId, saveId, playerPropertyId);
     if (!roomExists) throw new Error('ROOM_NOT_FOUND');
   }
-  const slot = findArtworkSlot(database, saveId, playerPropertyId, floorLevel, artworkId, roomId);
+  const artwork = database.prepare('SELECT width, height FROM artworks WHERE id = ? AND save_id = ?').get(artworkId, saveId) as Row | undefined;
+  const requiredSlots = artwork ? artworkSpaceCost({ width: Number(artwork.width), height: Number(artwork.height) }) : 1;
+  const slot = findArtworkSlot(database, saveId, playerPropertyId, floorLevel, artworkId, roomId, requiredSlots);
   if (!slot) throw new Error(roomId ? 'ROOM_FULL' : 'NO_CAPACITY');
   database.prepare(`
     INSERT INTO artwork_placements (artwork_id, save_id, player_property_id, floor_id, room_id, slot, updated_week)
@@ -158,8 +193,8 @@ export function assignInstallationToFloor(
   rooms.sort((a, b) => preference.indexOf(String(a.type)) - preference.indexOf(String(b.type)) || Number(a.position) - Number(b.position));
   for (const room of rooms) {
     const nextCapacity = Math.max(0, Number(room.exhibition_capacity) - capacityCost(database, String(room.id), installationId) - definition.capacityCost);
-    const placed = database.prepare('SELECT COUNT(*) AS count FROM artwork_placements WHERE room_id = ?').get(room.id) as Row;
-    if (Number(placed.count) > nextCapacity) continue;
+    const usedSlots = [...occupiedSlots(database, String(room.id))].length;
+    if (usedSlots > nextCapacity) continue;
     const spot = findSpotInRoom(database, room, definition, installationId);
     if (spot) return { floor, room, ...spot };
   }

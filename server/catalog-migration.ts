@@ -5,6 +5,7 @@ import type { Row } from './db.js';
 import { importMuseumCollection } from './museum-collection.js';
 import { repairInstallationPlacements } from './spatial.js';
 import { seedPrintEditions } from './print-editions.js';
+import { roomExhibitionCapacity } from './gallery-plan.js';
 
 export function migrateCatalogExtensions(database: DatabaseSync): void {
   database.exec('BEGIN IMMEDIATE');
@@ -47,6 +48,12 @@ export function migrateCatalogExtensions(database: DatabaseSync): void {
       WHERE owner = 'player' AND (availability IS NULL OR availability NOT IN ('gallery', 'collection', 'market', 'auction', 'restoration', 'stolen'))`).run();
     database.prepare(`UPDATE artworks SET availability = 'gallery'
       WHERE owner = 'player' AND availability = 'market' AND asking_price IS NULL`).run();
+
+    const rooms = database.prepare('SELECT id, type, width, depth FROM gallery_rooms').all() as Row[];
+    const roomCapacityUpdate = database.prepare('UPDATE gallery_rooms SET exhibition_capacity = ? WHERE id = ?');
+    for (const room of rooms) {
+      roomCapacityUpdate.run(roomExhibitionCapacity(String(room.type) as never, Number(room.width), Number(room.depth)), String(room.id));
+    }
 
     const saves = database.prepare('SELECT id, week FROM saves').all() as Row[];
     const indexStatement = database.prepare(`

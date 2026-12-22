@@ -111,12 +111,18 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     categoryChanges.set(category.name, change);
   }
 
-  const artists = new Map<string, { reputation: number; popularity: number }>();
-  for (const row of database.prepare('SELECT id, reputation, popularity FROM artists WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[]) {
-    artists.set(String(row.id), { reputation: Number(row.reputation), popularity: Number(row.popularity) });
+  database.prepare("UPDATE artist_contracts SET status = 'expired' WHERE save_id = ? AND status = 'active' AND end_week < ?").run(saveId, week);
+  const activeContracts = new Set<string>();
+  for (const row of database.prepare("SELECT artist_id FROM artist_contracts WHERE save_id = ? AND status = 'active' AND end_week >= ?").all(saveId, week) as Row[]) {
+    activeContracts.add(String(row.artist_id));
+  }
+
+  const artists = new Map<string, { reputation: number; popularity: number; potential: number }>();
+  for (const row of database.prepare('SELECT id, reputation, popularity, potential FROM artists WHERE save_id = ? ORDER BY rowid').all(saveId) as Row[]) {
+    artists.set(String(row.id), { reputation: Number(row.reputation), popularity: Number(row.popularity), potential: Number(row.potential ?? 50) });
   }
   const artworkRows = database.prepare(`
-    SELECT id, artist_id, category, current_value, condition FROM artworks WHERE save_id = ? ORDER BY rowid
+    SELECT id, artist_id, category, current_value, condition, owner, availability FROM artworks WHERE save_id = ? ORDER BY rowid
   `).all(saveId) as Row[];
   const valuationInsert = database.prepare(`
     INSERT INTO artwork_valuations (save_id, artwork_id, week, game_date, value, reason)
@@ -126,13 +132,16 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   let changeSum = 0;
 
   for (const artwork of artworkRows) {
-    const artist = artists.get(String(artwork.artist_id)) ?? { reputation: 50, popularity: 50 };
+    const artist = artists.get(String(artwork.artist_id)) ?? { reputation: 50, popularity: 50, potential: 50 };
     const random = createRandom(`${seed}:${week}:valuation:${localId(saveId, String(artwork.id))}`);
     const indexChange = categoryChanges.get(String(artwork.category)) ?? 0;
     const noise = (random() - 0.495) * 3.4;
     const reputationEffect = (artist.reputation - 50) * 0.009;
     const conditionEffect = (Number(artwork.condition) - 85) * 0.006;
-    const change = clamp(noise + reputationEffect + conditionEffect + indexChange * 0.32, -14, 18);
+    const exclusivityEffect = activeContracts.has(String(artwork.artist_id)) && artwork.owner === 'player' && artwork.availability === 'gallery'
+      ? 0.4 + artist.potential / 100
+      : 0;
+    const change = clamp(noise + reputationEffect + conditionEffect + indexChange * 0.32 + exclusivityEffect, -14, 18);
     const previousValue = Number(artwork.current_value);
     const value = roundMoney(Math.max(100, previousValue * (1 + change / 100)));
     const reason = Math.abs(change) >= 5
@@ -146,8 +155,13 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   const artistUpdate = database.prepare('UPDATE artists SET reputation = ?, popularity = ?, quotation = quotation * ? WHERE id = ? AND save_id = ?');
   for (const [artistId, artist] of artists) {
     const random = createRandom(`${seed}:${week}:artist:${localId(saveId, artistId)}`);
-    const reputation = clamp(artist.reputation + (random() - 0.49) * 1.8, 0, 100);
-    const popularity = clamp(artist.popularity + (random() - 0.48) * 2.4, 0, 100);
+    const exclusive = activeContracts.has(artistId);
+    const reputation = exclusive
+      ? clamp(artist.reputation + 0.4 + artist.potential / 90 + (random() - 0.5) * 0.5, 0, 100)
+      : clamp(artist.reputation + (random() - 0.49) * 1.8, 0, 100);
+    const popularity = exclusive
+      ? clamp(artist.popularity + 0.5 + artist.potential / 80 + (random() - 0.5) * 0.6, 0, 100)
+      : clamp(artist.popularity + (random() - 0.48) * 2.4, 0, 100);
     artistUpdate.run(roundMoney(reputation), roundMoney(popularity), 1 + (reputation - artist.reputation) / 500, artistId, saveId);
   }
 

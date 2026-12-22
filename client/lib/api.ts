@@ -28,6 +28,12 @@ export interface ArtworkDetail {
   valuations: ValuationPoint[];
 }
 
+export interface ArtistDetail {
+  artist: Artist;
+  artworks: Artwork[];
+  contractOffer: { feePerYear: number; feeByYears: { years: number; fee: number }[] } | null;
+}
+
 export interface ConservationData {
   artworks: Artwork[];
   securityScore: number;
@@ -97,7 +103,8 @@ export const api = {
   unlistArtwork: (saveId: string, artworkId: string) => request<Artwork>(`/api/saves/${saveId}/artworks/${artworkId}/unlist`, { method: 'POST' }),
   unlistAllArtworks: (saveId: string) => request<{ dashboard: DashboardData }>(`/api/saves/${saveId}/artworks/unlist-all`, { method: 'POST' }),
   artists: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artist>>(`/api/saves/${saveId}/artists${query(parameters)}`),
-  auctions: (saveId: string, status = 'active') => request<Auction[]>(`/api/saves/${saveId}/auctions${query({ status })}`),
+  artist: (saveId: string, artistId: string) => request<ArtistDetail>(`/api/saves/${saveId}/artists/${artistId}`),
+  signArtistContract: (saveId: string, artistId: string, years: number) => request<{ dashboard: DashboardData }>(`/api/saves/${saveId}/artists/${artistId}/contract`, { method: 'POST', body: { years } }),  auctions: (saveId: string, status = 'active') => request<Auction[]>(`/api/saves/${saveId}/auctions${query({ status })}`),
   bid: (saveId: string, auctionId: string, amount: number) => request<{ auction: Auction; outbid: boolean }>(`/api/saves/${saveId}/auctions/${auctionId}/bid`, { method: 'POST', body: { amount } }),
   staff: (saveId: string) => request<StaffResponse>(`/api/saves/${saveId}/staff`),
   hireEmployee: (saveId: string, employeeId: string) => request<StaffMutation>(`/api/saves/${saveId}/staff/${employeeId}/hire`, { method: 'POST' }),

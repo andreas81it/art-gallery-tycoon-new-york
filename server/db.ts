@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { migrateArtworkPresentations } from './artwork-presentation.js';
 import { migrateCatalogExtensions } from './catalog-migration.js';
+import { migrateArtistProfiles } from './artists.js';
 
 export type Row = Record<string, any>;
 
@@ -15,6 +16,7 @@ export function createDatabase(filename: string): DatabaseSync {
   initializeSchema(database);
   migrateArtworkPresentations(database);
   migrateCatalogExtensions(database);
+  migrateArtistProfiles(database);
   return database;
 }
 

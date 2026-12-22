@@ -2,14 +2,17 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Artwork, Auction, DashboardData, EventQuote, GalleryEvent, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
+import type { Artist, Artwork, Auction, DashboardData, EventQuote, GalleryEvent, GalleryPlan, InstallationResponse, NewGameInput, Paginated, Property, SaveSummary, SimulationResult, StaffResponse, Transaction } from '../shared/types';
 import { createDatabase, type Row } from '../server/db';
 import { createApp } from '../server/index';
 import { advanceSimulation } from '../server/simulation';
 import { gameInput } from './helpers';
+import type { ArtistDetail } from '../client/lib/api';
 import { createRandom } from '../shared/rng';
 import { defaultEventConfiguration } from '../shared/event-catalog';
 import { PRINT_EDITION_TOTAL } from '../server/print-editions';
+import { EMERGING_ARTWORK_COUNT, EMERGING_ARTIST_COUNT } from '../server/artists';
+import { artworkSpaceCost } from '../server/spatial';
 
 let database: DatabaseSync;
 let server: Server;
@@ -55,8 +58,8 @@ describe('game API', () => {
     const first = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=1&pageSize=24`);
     const second = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?page=2&pageSize=24`);
     expect(first.status).toBe(200);
-    expect(first.data.total).toBe(10240 + PRINT_EDITION_TOTAL);
-    expect(first.data.totalPages).toBe(Math.ceil((10240 + PRINT_EDITION_TOTAL) / 24));
+    expect(first.data.total).toBe(10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT);
+    expect(first.data.totalPages).toBe(Math.ceil((10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT) / 24));
     expect(first.data.items).toHaveLength(24);
     expect(first.data.items[0].id).not.toBe(second.data.items[0].id);
     const artists = await request<Paginated<unknown>>(`/api/saves/${save.id}/artists?pageSize=24`);
@@ -460,6 +463,60 @@ describe('game API', () => {
     expect(plan.data.placements.length).toBeGreaterThan(0);
   });
 
+  it('offers generous per-floor capacity and charges large artworks more slots', async () => {
+    expect(artworkSpaceCost({ width: 1, height: 1 })).toBe(1);
+    expect(artworkSpaceCost({ width: 1.5, height: 2 })).toBe(2);
+    expect(artworkSpaceCost({ width: 2.5, height: 2.4 })).toBe(3);
+    const save = await newSave('capacity-flow');
+    const properties = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data;
+    const property = [...properties].sort((a, b) => b.area - a.area)[0];
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const plan = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(plan.status).toBe(200);
+    const rooms = plan.data.floors.flatMap((floor) => floor.rooms);
+    const totalCapacity = rooms.reduce((total, room) => total + room.exhibitionCapacity, 0);
+    expect(totalCapacity).toBeGreaterThanOrEqual(8);
+    expect(rooms.some((room) => room.type === 'exhibition' && room.exhibitionCapacity >= 4)).toBe(true);
+  });
+
+  it('signs exclusivity contracts with emerging artists and discounts their artworks', async () => {
+    const save = await newSave('contract-flow');
+    const artists = await request<Paginated<Artist>>(`/api/saves/${save.id}/artists?emerging=1&pageSize=5`);
+    expect(artists.data.total).toBe(EMERGING_ARTIST_COUNT);
+    const emerging = artists.data.items[0];
+    expect(emerging.emerging).toBe(true);
+    expect(emerging.interests.length).toBeGreaterThan(0);
+    expect(emerging.character.length).toBeGreaterThan(0);
+    expect(emerging.potential).toBeGreaterThanOrEqual(52);
+    expect(emerging.age).toBeGreaterThan(0);
+
+    const detail = await request<ArtistDetail>(`/api/saves/${save.id}/artists/${emerging.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.data.artworks.length).toBeGreaterThanOrEqual(2);
+    expect(detail.data.contractOffer).not.toBeNull();
+    const artwork = detail.data.artworks.find((item) => item.availability === 'market' && item.askingPrice !== null)!;
+    expect(artwork.askingPrice!).toBeLessThan(20000);
+
+    const before = await request<DashboardData>(`/api/saves/${save.id}`);
+    const signed = await request<DashboardData>(`/api/saves/${save.id}/artists/${emerging.id}/contract`, 'POST', { years: 2 });
+    expect(signed.status).toBe(200);
+    const after = await request<DashboardData>(`/api/saves/${save.id}`);
+    expect(after.data.save.cash).toBeLessThan(before.data.save.cash);
+
+    const duplicate = await request(`/api/saves/${save.id}/artists/${emerging.id}/contract`, 'POST', { years: 1 });
+    expect(duplicate.status).toBe(409);
+
+    const detailAfter = await request<ArtistDetail>(`/api/saves/${save.id}/artists/${emerging.id}`);
+    expect(detailAfter.data.artist.activeContract).not.toBeNull();
+    expect(detailAfter.data.artist.activeContract!.years).toBe(2);
+
+    const bought = await request<{ artwork: Artwork }>(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    expect(bought.status).toBe(200);
+    const expectedPrice = Math.round(Number(artwork.askingPrice) * 0.8 * 100) / 100;
+    expect(bought.data.artwork.purchasePrice).toBeCloseTo(expectedPrice, 2);
+  });
+
   it('serves a procedural fallback when a museum image asset is missing', async () => {
     const save = await newSave('image-fallback');
     const photograph = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?category=Fotografia&pageSize=1`)).data.items[0];
@@ -586,7 +643,7 @@ describe('game API', () => {
     expect(settings.data.save.settings.quality).toBe('low');
     const backup = await request<{ data: { artworks: unknown[]; save: Row } }>(`/api/saves/${save.id}/backup`);
     expect(backup.status).toBe(200);
-    expect(backup.data.data.artworks).toHaveLength(10240 + PRINT_EDITION_TOTAL);
+    expect(backup.data.data.artworks).toHaveLength(10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT);
     expect(backup.data.data.save.seed).toBe('backup-settings');
     const removed = await request(`/api/saves/${save.id}`, 'DELETE');
     expect(removed.status).toBe(204);
