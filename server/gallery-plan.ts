@@ -62,11 +62,11 @@ function distribute(total: number, weights: number[]): number[] {
 
 export function roomExhibitionCapacity(type: GalleryRoomType, width: number, depth: number): number {
   const area = width * depth;
-  if (type === 'exhibition') return clamp(Math.floor(area / 7), 4, 16);
-  if (type === 'vip') return clamp(Math.floor(area / 10), 2, 6);
-  if (type === 'reception') return clamp(Math.floor(area / 10), 2, 5);
-  if (type === 'events') return clamp(Math.floor(area / 12), 2, 6);
-  if (type === 'media') return clamp(Math.floor(area / 14), 1, 4);
+  if (type === 'exhibition') return clamp(Math.floor(area / 6), 5, 18);
+  if (type === 'vip') return clamp(Math.floor(area / 9), 2, 8);
+  if (type === 'reception') return clamp(Math.floor(area / 8), 3, 8);
+  if (type === 'events') return clamp(Math.floor(area / 10), 2, 8);
+  if (type === 'media') return clamp(Math.floor(area / 12), 1, 5);
   return 0;
 }
 

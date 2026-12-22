@@ -62,3 +62,9 @@ export function artworkSpaceCost(artwork: Pick<Artwork, 'width' | 'height'>): nu
   if (area <= 5) return 2;
   return 3;
 }
+
+export function renderWallHeight(room: { height: number }): number {
+  const height = Number(room.height);
+  if (!Number.isFinite(height) || height <= 0) return 3.2;
+  return Math.max(2.6, Math.min(height, 3.6));
+}

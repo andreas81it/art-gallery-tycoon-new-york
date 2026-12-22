@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Box, Focus, Rotate3D } from 'lucide-react';
 import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, GalleryRoom } from '../../shared/types';
 import { api } from '../lib/api';
-import { artworkRealSize, placementPosition, type FloorSelection } from '../lib/gallery-placement';
+import { artworkRealSize, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
 
 function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
@@ -225,7 +225,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         floorGroup.add(roomGroup);
         roomGroups.set(room.id, roomGroup);
         addBox(roomGroup, room.width, 0.08, room.depth, room.floorColor, 0, 0, 0);
-        const wallHeight = Math.min(room.height, 1.35);
+        const wallHeight = renderWallHeight(room);
         const wall = room.wallColor;
         addBox(roomGroup, room.width, wallHeight, 0.12, wall, 0, wallHeight / 2, -room.depth / 2);
         addBox(roomGroup, 0.12, wallHeight, room.depth, wall, -room.width / 2, wallHeight / 2, 0);
@@ -270,7 +270,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       anchor.position.set(point.x - room.x, 0, point.z - room.z);
       anchor.rotation.y = point.rotationY;
       roomGroup.add(anchor);
-      const ceiling = Math.max(2.2, room.height);
+      const ceiling = renderWallHeight(room);
       if (artwork.category === 'Scultura') {
         const sculptureScale = Math.min(1, Math.max(0.45, (ceiling - 0.5) / 2.4));
         const sculptureGroup = new THREE.Group();
@@ -295,12 +295,12 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         return;
       }
       const size = artworkRealSize(artwork);
-      const maxFrameH = Math.max(0.6, Math.min(2.2, ceiling - 0.9));
-      const maxFrameW = Math.max(0.5, Math.min(2.4, (point.wallLength / point.itemsOnWall) * 0.72));
+      const maxFrameH = Math.max(0.6, Math.min(1.9, ceiling - 0.9));
+      const maxFrameW = Math.max(0.5, Math.min(2.2, (point.wallLength / point.itemsOnWall) * 0.72));
       const scale = Math.max(0.05, Math.min(1, maxFrameW / size.width, maxFrameH / size.height));
       const frameW = Math.max(0.3, Math.min(maxFrameW, size.width * scale));
       const frameH = Math.max(0.3, Math.min(maxFrameH, size.height * scale));
-      const centerY = Math.min(ceiling - frameH / 2 - 0.15, Math.max(frameH / 2 + 0.3, 1.55));
+      const centerY = Math.min(ceiling - frameH / 2 - 0.15, Math.max(frameH / 2 + 0.3, 1.5));
       addBox(anchor, frameW + 0.1, frameH + 0.1, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', 0, centerY, 0, { metalness: 0.35, roughness: 0.4 });
       const material = standard('#ffffff', { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
       const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameW, frameH), material);
@@ -313,7 +313,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     const maxDepth = Math.max(...visibleFloors.map((floor) => floor.depth)) + 3;
     const totalRise = selectedFloor === 'all' ? (plan.floors.length - 1) * floorRise : 0;
     const targetY = totalRise / 2 + 0.8;
-    const perspective = new THREE.Vector3(maxWidth * 0.85, totalRise + maxDepth * 0.85 + 4, maxDepth * 1.2);
+    const perspective = new THREE.Vector3(maxWidth * 0.85, totalRise + maxDepth * 0.95 + 5.5, maxDepth * 1.2);
     const top = new THREE.Vector3(0, Math.max(maxWidth, maxDepth) * 1.45 + totalRise + 5, 0.01);
     const applyView = (mode: 'perspective' | 'top') => {
       camera.position.copy(mode === 'top' ? top : perspective);
