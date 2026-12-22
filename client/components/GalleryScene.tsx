@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Box, Focus, Rotate3D } from 'lucide-react';
 import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, GalleryRoom } from '../../shared/types';
 import { api } from '../lib/api';
-import { artworkRealSize, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
+import { artworkRealSize, doorWidthFor, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
 
 function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
@@ -64,7 +64,13 @@ function addFurniture(roomGroup: THREE.Group, room: GalleryRoom): void {
   const fabric = '#8a7d6c';
   if (room.type === 'reception') {
     addBox(roomGroup, Math.min(2.4, room.width * 0.55), 0.82, 0.72, dark, 0, 0.41, room.depth * 0.2);
+    addBox(roomGroup, Math.min(2.5, room.width * 0.58), 0.06, 0.82, '#c7ae73', 0, 0.85, room.depth * 0.2);
     addBox(roomGroup, Math.min(2, room.width * 0.45), 0.42, 0.65, fabric, 0, 0.21, -room.depth * 0.15);
+    addBox(roomGroup, Math.min(3.2, room.width * 0.6), 0.03, Math.min(2.2, room.depth * 0.4), '#7a4f3f', 0, 0.02, -room.depth * 0.05);
+    addCylinder(roomGroup, 0.16, 0.5, '#6f5b45', -room.width * 0.32, 0.25, -room.depth * 0.3);
+    addSphere(roomGroup, 0.34, '#4f7a4a', -room.width * 0.32, 0.78, -room.depth * 0.3);
+    addCylinder(roomGroup, 0.13, 0.42, '#6f5b45', room.width * 0.32, 0.21, -room.depth * 0.3);
+    addSphere(roomGroup, 0.27, '#5f8a4f', room.width * 0.32, 0.62, -room.depth * 0.3);
   } else if (room.type === 'office' || room.type === 'meeting') {
     addBox(roomGroup, Math.min(2, room.width * 0.55), 0.76, 0.85, wood, 0, 0.38, 0);
     addCylinder(roomGroup, 0.28, 0.45, dark, -0.65, 0.23, 0.85);
@@ -110,8 +116,8 @@ function addInstallation(roomGroup: THREE.Group, installation: GalleryInstallati
     addBox(roomGroup, installation.width, installation.height, installation.depth, color, installation.x, installation.height / 2, installation.z, options);
   }
   const label = makeLabel(installation.name, `−${installation.capacityCost} slot`);
-  label.position.set(installation.x, installation.height + 0.28, installation.z);
-  label.scale.set(1.8, 0.45, 1);
+  label.position.set(installation.x, Math.min(installation.height, renderWallHeight({ height: installation.height }) + 0.1) + 0.22, installation.z);
+  label.scale.set(1.5, 0.38, 1);
   roomGroup.add(label);
 }
 
@@ -230,7 +236,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         addBox(roomGroup, room.width, wallHeight, 0.12, wall, 0, wallHeight / 2, -room.depth / 2);
         addBox(roomGroup, 0.12, wallHeight, room.depth, wall, -room.width / 2, wallHeight / 2, 0);
         addBox(roomGroup, 0.12, wallHeight, room.depth, wall, room.width / 2, wallHeight / 2, 0);
-        const doorWidth = Math.min(0.9, room.width * 0.3);
+        const doorWidth = doorWidthFor(room);
         const segment = Math.max(0.1, (room.width - doorWidth) / 2);
         addBox(roomGroup, segment, wallHeight, 0.12, wall, -room.width / 2 + segment / 2, wallHeight / 2, room.depth / 2);
         addBox(roomGroup, segment, wallHeight, 0.12, wall, room.width / 2 - segment / 2, wallHeight / 2, room.depth / 2);
@@ -307,6 +313,53 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       picture.position.set(0, centerY, 0.05);
       anchor.add(picture);
       loadTexture(artwork, material);
+    });
+
+    const staffMembers = plan.staff ?? [];
+    const staffHeight = 1.8;
+    const roleColor = (role: string): string => {
+      const normalized = role.toLowerCase();
+      if (normalized.includes('sicurezza')) return '#8a3f4d';
+      if (normalized.includes('curatore') || normalized.includes('registrar')) return '#3f5f8a';
+      if (normalized.includes('restauratore')) return '#3f8a5f';
+      if (normalized.includes('manager') || normalized.includes('director')) return '#8a703f';
+      return '#5f6f7a';
+    };
+    staffMembers.forEach((member, index) => {
+      const normalized = member.role.toLowerCase();
+      const allRooms = visibleFloors.flatMap((floor) => floor.rooms);
+      let room = allRooms.find((item) => item.type === 'exhibition') ?? allRooms[0];
+      let localX = ((index % 3) - 1) * 1.1;
+      let localZ = 0.7;
+      if (normalized.includes('sicurezza')) {
+        room = allRooms[0] ?? room;
+        localX = room ? doorWidthFor(room) / 2 + 0.45 : 0.6;
+        localZ = room ? room.depth / 2 - 0.55 : 1.5;
+      } else if (normalized.includes('assistente') || normalized.includes('amministrativo') || normalized.includes('manager') || normalized.includes('advisor') || normalized.includes('dealer') || normalized.includes('sales')) {
+        room = allRooms.find((item) => item.type === 'reception') ?? room;
+        localX = ((index % 2) - 0.5) * 0.9;
+        localZ = room ? room.depth * 0.2 - 0.85 : -0.8;
+      }
+      const roomGroup = room ? roomGroups.get(room.id) : undefined;
+      if (!roomGroup) return;
+      const person = new THREE.Group();
+      person.position.set(localX, 0, localZ);
+      const bodyHeight = staffHeight * 0.6;
+      addCylinder(person, staffHeight * 0.1, bodyHeight, roleColor(member.role), 0, bodyHeight / 2 + staffHeight * 0.2, 0);
+      addSphere(person, staffHeight * 0.11, '#e8c9a0', 0, staffHeight * 0.94, 0);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.34, 0.46, 28),
+        new THREE.MeshBasicMaterial({ color: roleColor(member.role), side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      person.add(ring);
+      const label = makeLabel(member.name, member.role);
+      label.position.set(0, staffHeight * 1.18, 0);
+      label.scale.set(2.1, 0.52, 1);
+      person.add(label);
+      person.rotation.y = Math.PI * 0.15 * (index % 3 - 1);
+      roomGroup.add(person);
     });
 
     const maxWidth = Math.max(...visibleFloors.map((floor) => floor.width)) + 4;

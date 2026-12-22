@@ -563,6 +563,22 @@ describe('game API', () => {
     expect(Math.abs(simulation.data.reports[3].operatingCosts - expectedMonthly)).toBeLessThanOrEqual(0.02);
   });
 
+  it('reports the gallery location of each player artwork in the collection', async () => {
+    const save = await newSave('collection-location');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data[0];
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const market = (await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=market&sort=value_asc&pageSize=2`)).data.items;
+    for (const artwork of market) await request(`/api/saves/${save.id}/artworks/${artwork.id}/buy`, 'POST');
+    await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    const collection = await request<Paginated<Artwork>>(`/api/saves/${save.id}/artworks?owner=player&pageSize=10`);
+    const located = collection.data.items.filter((item) => item.placementInfo);
+    expect(located.length).toBeGreaterThan(0);
+    expect(located[0].placementInfo?.galleryName).toBe(property.name);
+    expect(located[0].placementInfo?.roomName).toBeTruthy();
+    expect(located[0].placementInfo?.floorName).toBeTruthy();
+  });
+
   it('builds a 3D event experience with visitors, catering and artwork interest report', async () => {
     const save = await newSave('event-experience-flow');
     const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
