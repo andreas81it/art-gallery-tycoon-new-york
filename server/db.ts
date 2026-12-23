@@ -352,6 +352,24 @@ export function initializeSchema(database: DatabaseSync): void {
       PRIMARY KEY(save_id, category, week)
     );
 
+    CREATE TABLE IF NOT EXISTS city_vehicles (
+      id TEXT PRIMARY KEY,
+      save_id TEXT NOT NULL REFERENCES saves(id) ON DELETE CASCADE,
+      catalog_key TEXT NOT NULL,
+      color TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      district_id TEXT NOT NULL DEFAULT 'chelsea',
+      x REAL NOT NULL DEFAULT 0,
+      z REAL NOT NULL DEFAULT 0,
+      heading REAL NOT NULL DEFAULT 0,
+      parked INTEGER NOT NULL DEFAULT 1,
+      position_initialized INTEGER NOT NULL DEFAULT 0,
+      purchase_price REAL NOT NULL,
+      purchased_week INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_properties_save ON properties(save_id, status, neighborhood);
     CREATE INDEX IF NOT EXISTS idx_gallery_floors_property ON gallery_floors(player_property_id, level);
     CREATE INDEX IF NOT EXISTS idx_gallery_rooms_floor ON gallery_rooms(floor_id, position);
@@ -366,6 +384,7 @@ export function initializeSchema(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_transactions_save ON transactions(save_id, week DESC);
     CREATE INDEX IF NOT EXISTS idx_news_save ON news(save_id, week DESC);
     CREATE INDEX IF NOT EXISTS idx_auctions_save ON auctions(save_id, status, ends_week);
+    CREATE INDEX IF NOT EXISTS idx_city_vehicles_save ON city_vehicles(save_id, is_active);
   `);
   const artworkColumns: [string, string][] = [
     ['image_scene', "TEXT NOT NULL DEFAULT ''"],

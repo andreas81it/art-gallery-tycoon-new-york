@@ -123,7 +123,7 @@ export interface CityDestination {
   status?: string;
 }
 
-export type CityCameraMode = 'top' | 'isometric' | 'free' | 'cinematic';
+export type CityCameraMode = 'top' | 'isometric' | 'free' | 'cinematic' | 'chase' | 'cockpit';
 
 export interface CityRenderStats {
   buildings: number;
@@ -156,6 +156,8 @@ export const CITY_CAMERA_LABELS: Record<CityCameraMode, string> = {
   isometric: 'Isometrica',
   free: 'Libera',
   cinematic: 'Cinematografica',
+  chase: 'Terza persona',
+  cockpit: 'Abitacolo',
 };
 
 export const CITY_DESTINATION_LABELS: Record<CityDestinationKind, string> = {

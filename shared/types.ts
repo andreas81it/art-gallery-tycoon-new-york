@@ -446,6 +446,7 @@ export interface DashboardData {
     inventoryValue: number;
     artworkCount: number;
     realEstateValue: number;
+    vehicleValue: number;
     debt: number;
     netWorth: number;
     weeklyCashFlow: number;

@@ -41,6 +41,7 @@ import {
 import { buyStudioArtwork, ensureStudioSchema, getStudioPortfolioRows, getStudioVisitStats } from './studios.js';
 import { ensureActiveAuctions } from './auctions.js';
 import { ensureProductionSchema } from './production.js';
+import { GarageError, getGarage, purchaseVehicle, saveVehiclePosition, setActiveVehicle } from './garage.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -1212,6 +1213,28 @@ export function createApp(database: DatabaseSync) {
     }
   });
 
+  app.get('/api/saves/:saveId/garage', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getGarage(database, request.params.saveId));
+  });
+
+  app.post('/api/saves/:saveId/garage/purchase', (request, response) => {
+    const saveId = request.params.saveId;
+    const garage = purchaseVehicle(database, saveId, request.body ?? {});
+    response.status(201).json({ garage, dashboard: getDashboard(database, saveId) });
+  });
+
+  app.post('/api/saves/:saveId/garage/:vehicleId/active', (request, response) => {
+    const saveId = request.params.saveId;
+    const garage = setActiveVehicle(database, saveId, request.params.vehicleId);
+    response.json({ garage, dashboard: getDashboard(database, saveId) });
+  });
+
+  app.patch('/api/saves/:saveId/garage/:vehicleId/position', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(saveVehiclePosition(database, request.params.saveId, request.params.vehicleId, request.body ?? {}));
+  });
+
   app.post('/api/saves/:saveId/simulate', (request, response) => {
     const saveId = request.params.saveId;
     requireSave(database, saveId);
@@ -1248,7 +1271,7 @@ export function createApp(database: DatabaseSync) {
       'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artwork_placements', 'employees', 'gallery_installations',
       'gallery_events', 'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
       'news', 'weekly_reports', 'market_indices', 'relationships', 'appointments', 'life_events',
-      'exhibitions', 'exhibition_artworks', 'artist_studio_visits', 'artist_production',
+      'exhibitions', 'exhibition_artworks', 'artist_studio_visits', 'artist_production', 'city_vehicles',
     ];
     const data: Record<string, unknown> = { save };
     for (const table of tables) {
@@ -1275,7 +1298,7 @@ export function createApp(database: DatabaseSync) {
   }
 
   app.use((error: Error, _request: Request, response: Response, _next: NextFunction) => {
-    if (error instanceof ApiError) {
+    if (error instanceof ApiError || error instanceof GarageError) {
       response.status(error.status).json({ error: error.message });
       return;
     }

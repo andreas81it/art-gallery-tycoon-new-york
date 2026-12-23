@@ -1,6 +1,6 @@
 # Art Gallery Tycoon — New York
 
-**Foundation release v0.1 + New York 3D Fase 1 — playable vertical slices, not the complete commercial game.**
+**Foundation release v0.1 + New York 3D Fasi 1–2 — playable vertical slices, not the complete commercial game.**
 
 A persistent, full-stack art-gallery management simulator with a real relational database, deterministic weekly simulation, a real New York map, a paginated 10,240-artwork catalog, market transactions, auctions, staff and installations, conservation incidents, opening schedules, ticketed events, and Three.js gallery/city viewers. The interface is Italian, desktop-first, responsive, and uses an anthracite/ivory/champagne art-direction system.
 
@@ -17,7 +17,8 @@ A persistent, full-stack art-gallery management simulator with a real relational
   - 1,000 collectors and 40 competitor galleries;
   - 24 timed auctions, automatically restocked after every weekly settlement so the active calendar never runs empty.
 - MapLibre real-estate map using a local vector OSM derivative containing 13,490 real road/water features, with no live tile dependency. Geography is real; addresses, prices, and availability are simulated and labeled as such. Stable hit targets and move-end anti-collision offsets keep overlapping properties selectable without hover movement.
-- **New York 3D Fase 1** in the Map page: an offline MapLibre overview plus explorable Three.js districts for Chelsea, SoHo and Tribeca. Real OSM road/node topology and building footprints drive batched procedural geometry, with varied facades, windows, setbacks, cornices, water towers, storefronts, sidewalks, crossings, trees, lamps and parks. Four camera modes (top, isometric, free and cinematic), WASD/arrow movement, zoom, destination search/filtering, clickable markers and road-access inspection are operational. District datasets load independently; this is not yet a driving, traffic or interior-visit system.
+- **New York 3D Fase 1** in the Map page: an offline MapLibre overview plus explorable Three.js districts for Chelsea, SoHo and Tribeca. Real OSM road/node topology and building footprints drive batched procedural geometry, with varied facades, windows, setbacks, cornices, water towers, storefronts, sidewalks, crossings, trees, lamps and parks. Four camera modes (top, isometric, free and cinematic), WASD/arrow movement, zoom, destination search/filtering, clickable markers and road-access inspection are operational. District datasets load independently.
+- **New York 3D Fase 2 — automobile personale:** a persistent garage with seven fictional vehicle models, atomic purchases recorded in the ledger, active-vehicle selection and residual values included in net worth. Original procedural 3D body styles, progressive acceleration, braking, reverse, speed-sensitive steering, handbrake, wheel animation, building/road/bounds collisions, curbside parking, chase/cockpit cameras, horn, keyboard/touch controls and safe road recovery are operational. District, position, heading, active vehicle and parking state persist in SQLite without writing every frame.
 - Property purchase or rent with atomic cash checks, deposits, first month, recurring costs every four weeks, and net-worth updates. The Dashboard headquarters selector and the 3D viewer share the same selected property across multiple owned or rented galleries.
 - A dedicated persistent plan for every acquired property: `gallery_floors` and `gallery_rooms` store every floor, room, dimension, function, and exhibition capacity. `artwork_placements` persists each artwork’s floor/room/slot and supports validated moves between floors and rooms. From the gallery page every artwork can be placed in a chosen room, moved, or removed back to inventory (the automatic assignment respects the manual choice); orphaned placements are repaired automatically. The same plan drives the 2D SVG plan and the Three.js scene, with all-floor exploded and single-floor views.
 - Installations have persistent floor/room positions and real footprints. Cafés, VIP lounges, event spaces, security and conservation systems appear in 2D/3D, reduce effective exhibition capacity, and cannot overlap artworks or other structures. Structures marked "Da collocare" (including legacy ones) are repaired automatically when space is available and can always be placed or moved from the gallery page with floor/room selectors. Selling, lending, restoring or stealing an artwork releases its slot automatically.
@@ -33,7 +34,7 @@ A persistent, full-stack art-gallery management simulator with a real relational
 - Three.js viewer derived from the persistent property plan, actual owned artworks and installation footprints, with orbit/zoom, top view, cutaway walls, room labels, furniture, stairs, frames, lights, and persistent quality settings. A first-person walkthrough supports WASD/arrows, running, floor changes and collisions. Staff, curators and event visitors use articulated human rigs with varied faces, hair, clothing and walking/idle animation; detailed rigs are used for staff and optimized rigs for crowds. Museum photographs and sculptures use their real local JPEG textures, including texture-on-pedestal presentation for sculptures and explicit loading-error reporting. Up to 48 artworks are placed according to effective room capacity.
 - Local hero image, 240 museum JPEGs, and local DM Sans/Italiana fonts; no runtime font or artwork-image CDN is required.
 
-## New York 3D — Fase 1 perimeter
+## New York 3D — Fasi 1 e 2
 
 Open **Mappa di New York → Città 3D · Fase 1**. The general map uses `public/data/city/overview.geojson`; selecting a district fetches only its own JSON file. The current derivatives contain:
 
@@ -45,9 +46,17 @@ Open **Mappa di New York → Città 3D · Fase 1**. The general map uses `public
 
 The 3D view supports drag/orbit, wheel/pinch zoom, WASD/arrows, Shift for faster movement, `C` to cycle cameras, `R` to reset, and on-screen camera/zoom controls. `RoadNetworkManager` preserves directed OSM edges and `RoutePlanner` implements A* for driving/walking with access restrictions; the UI currently exposes the nearest road-access node, not turn-by-turn navigation. Renderer draw calls, triangles and geometry counts are visible in the viewport.
 
-**Not operational in Fase 1:** personal vehicles and driving physics, third-person/cockpit cameras, taxi/chauffeur/automatic travel, turn-by-turn navigation, NPC traffic/pedestrians/traffic lights, day/night and weather, enterable city interiors, appointment arrival outcomes, vehicle/travel persistence, Greenwich Village/Meatpacking/Lower Manhattan/Brooklyn, and final commercial-quality art direction. Buildings without explicit height tags use deterministic estimates and displayed heights are capped at 320 metres in this phase; the result is a stylized procedural vertical slice, not a surveyed digital twin.
+**Still not operational:** taxi/chauffeur/automatic travel, turn-by-turn navigation UI, NPC traffic/pedestrians/traffic lights, day/night and weather, enterable city interiors, appointment arrival outcomes, Greenwich Village/Meatpacking/Lower Manhattan/Brooklyn, and final commercial-quality art direction. Buildings without explicit height tags use deterministic estimates and displayed heights are capped at 320 metres; the result is a stylized procedural vertical slice, not a surveyed digital twin.
 
-The city code is split into `client/lib/city/` (data, geometry batch, district geometry, road graph, A*, destinations, MapLibre style and world manager) and `client/components/city/` (React experience and strategic map). `shared/city.ts` contains the data contracts. No city tables or economic changes are introduced in this phase.
+The city code is split into `client/lib/city/` (data, geometry batch, district geometry, road graph, A*, destinations, vehicle physics/collisions/models and world manager) and `client/components/city/` (React experience, strategic map and garage). `shared/city.ts` and `shared/vehicle.ts` contain the data contracts. Fase 2 adds the isolated `city_vehicles` table and vehicle purchases to the existing economy without replacing any existing system.
+
+### Fase 2 operative perimeter and limits
+
+Open **Mappa di New York → Città 3D · Fase 2 → Garage**. Buy and activate a vehicle, then choose **Guida · E**. On foot, exploration cameras and destination markers remain unchanged. While driving, `W`/`S` control accelerator and brake/reverse, `A`/`D` steer, Space applies the handbrake, `C` changes chase/cockpit/cinematic/top cameras, `P` toggles legal parking, `H` sounds the horn, `E` exits when safely parked, and `R` recovers the vehicle to a valid road position. On-screen pointer controls provide the same driving functions on touch devices.
+
+The driving model is a deterministic bicycle model with drag, mass/traction factors and speed-sensitive steering; it is not a full rigid-body or wheel-by-wheel suspension simulation. Collisions use the real building footprints and road widths in a spatial grid, with substeps to reduce tunnelling. Only ground-level driveable OSM edges are currently enabled: bridges, tunnels and layered road segments are excluded. Vehicle-to-vehicle and vehicle-to-pedestrian collisions arrive with the NPC systems in Fase 4.
+
+Parking is allowed in OSM `parking_aisle`/service areas and at eligible curbside positions; it does not reserve a space or charge fees. Consumption, insurance and maintenance figures are catalog specifications, not yet recurring simulation costs. The garage shows the active vehicle in the real 3D district rather than a separate showroom. Position is saved on purchase, parking, exit, reset, district changes and after at least 8 metres of movement following a 5-second interval; speed is deliberately reset to zero on reload.
 
 ## Stack
 
@@ -97,7 +106,7 @@ npm run build
 npm audit
 ```
 
-The Vitest suite covers world counts, 10,000 unique fictional full/base titles, all 11 procedural subject families, 240 local museum assets, photograph/sculpture category integrity, numbered low-cost print editions with shared matrices, deterministic SVG assets, legacy migration without economic changes or museum duplicates, deterministic sequences across independent saves, file persistence, pagination, property purchase/rent, multi-floor plans, recurring costs, artwork trading, continuous auction restocking, autonomous sales, hiring/payroll, installations/maintenance/services, floor-specific purchases, persistent floor/room assignments, manual placement/removal, legacy installation repair, museum-image fallback, footprint capacity, opening schedules and ticket revenue, catering quotes and scheduled event completion, damage/theft, restoration, failed/successful recovery, generative audio configuration and autoplay guards, filodiffusione gating and music persistence, recurring artist production, articulated character geometry/animation, backup, and deletion. City coverage includes directed road graphs, A* one-way/access/mode rules, real dataset integrity, procedural LOD batches, destination mapping, offline map styles and overview deduplication. The current suite contains **72 tests across 13 files**.
+The Vitest suite covers world counts, 10,000 unique fictional full/base titles, all 11 procedural subject families, 240 local museum assets, photograph/sculpture category integrity, numbered low-cost print editions with shared matrices, deterministic SVG assets, legacy migration without economic changes or museum duplicates, deterministic sequences across independent saves, file persistence, pagination, property purchase/rent, multi-floor plans, recurring costs, artwork trading, continuous auction restocking, autonomous sales, hiring/payroll, installations/maintenance/services, floor-specific purchases, persistent floor/room assignments, manual placement/removal, legacy installation repair, museum-image fallback, footprint capacity, opening schedules and ticket revenue, catering quotes and scheduled event completion, damage/theft, restoration, failed/successful recovery, generative audio configuration and autoplay guards, filodiffusione gating and music persistence, recurring artist production, articulated character geometry/animation, backup, and deletion. City coverage includes directed road graphs, A* one-way/access/mode rules, real dataset integrity, procedural LOD batches, destination mapping, offline map styles and overview deduplication. Vehicle coverage includes acceleration/braking/reverse/steering/handbrake, seven distinct procedural body meshes, real-road spawns in all districts, building/road/bounds collisions, legal parking, invalid-position recovery, 200 ms substep advancement, atomic garage purchases, ledger/net-worth integration, active selection, position validation, depreciation, backup and delete cascade. The current suite contains **83 tests across 15 files**.
 
 Browser E2E:
 
@@ -107,7 +116,7 @@ npx playwright install-deps chromium
 npm run test:e2e
 ```
 
-The Playwright journeys start the real dev servers. The foundation journey completes gallery creation, marker hover/click with an unchanged bounding box, two-floor property rental, artwork purchase, weekly advancement, reload persistence, 2D/3D floor isolation, persistent artwork moves, real photograph/sculpture textures, catalog diversity and detail provenance, staff hiring, floor-specific alarm/café/filodiffusione footprints, global and gallery audio, multi-property Dashboard selection, conservation inventory, opening schedules, live catering quotes, event completion and the articulated 3D event crowd, artists, bidding, valuations, finance, news, settings, and backup download. The city journey loads the local overview, explores Chelsea/SoHo/Tribeca in WebGL, selects destinations and road-access nodes, changes cameras and zoom, and asserts zero external requests and zero browser errors. Local hero/font/GeoJSON/city assets are verified; artifacts are written to `test-results/`.
+The Playwright journeys start the real dev servers. The foundation journey completes gallery creation, marker hover/click with an unchanged bounding box, two-floor property rental, artwork purchase, weekly advancement, reload persistence, 2D/3D floor isolation, persistent artwork moves, real photograph/sculpture textures, catalog diversity and detail provenance, staff hiring, floor-specific alarm/café/filodiffusione footprints, global and gallery audio, multi-property Dashboard selection, conservation inventory, opening schedules, live catering quotes, event completion and the articulated 3D event crowd, artists, bidding, valuations, finance, news, settings, and backup download. The city journey loads the local overview, explores Chelsea/SoHo/Tribeca in WebGL, selects destinations and road-access nodes, changes cameras and zoom, and asserts zero external requests and zero browser errors. The Fase 2 journey purchases a vehicle, accelerates, steers, changes to cockpit camera, brakes, reverses, recovers and parks it, then verifies the exact saved position after a full reload. Local hero/font/GeoJSON/city assets are verified; artifacts are written to `test-results/`.
 
 To use an isolated E2E database:
 
@@ -119,10 +128,10 @@ DATABASE_PATH=/tmp/agt-e2e.db npm run test:e2e
 
 ```text
 client/                 React interface, pages, Three.js scenes, MapLibre styles
-client/lib/city/        City data, geometry, road graph, A*, destinations and world manager
-client/components/city/ City React experience and strategic map
-server/                 API, relational schema, seed, simulation, SVG generator
-shared/                 Shared types, city contracts, deterministic PRNG, and catalogs
+client/lib/city/        City data, geometry, road graph, A*, vehicle physics/collisions/models and world manager
+client/components/city/ City React experience, strategic map and garage
+server/                 API, relational schema, garage, seed, simulation, SVG generator
+shared/                 Shared types, city/vehicle contracts, deterministic PRNG, and catalogs
 public/data/            Local OSM derivatives and attribution
 public/data/city/       Chelsea/SoHo/Tribeca datasets, overview and ODbL notice
 public/fonts/           Local fonts and OFL licenses
@@ -135,7 +144,7 @@ e2e/                    Playwright user journeys
 
 ## Data and licenses
 
-- Library notices and licenses, including Three.js MIT and the complete MapLibre BSD-3-Clause/bundled notices, are collected in `THIRD_PARTY_NOTICES.md`. The city module adds no npm dependency or paid API.
+- Library notices and licenses, including Three.js MIT and the complete MapLibre BSD-3-Clause/bundled notices, are collected in `THIRD_PARTY_NOTICES.md`. The city/vehicle modules add no npm dependency, commercial asset or paid API. Vehicle bodies, wheels and details are original procedural Three.js geometry; the local PBR environment uses Three.js `RoomEnvironment`, also MIT.
 - The 1,000 procedural artists are **fictional**. No invented biography is attributed to a real person. Museum artist biographies and attribution come from Met records; reputation, quotations, availability, owners, and economic values are explicitly simulated.
 - Procedural SVGs are original deterministic illustrations generated from each fictional artwork’s seed, category, movement, themes, and stored subject. They include portraits, figures, landscapes, cities, interiors, still lifes, animals, abstract/conceptual work, generative systems, and design objects. They are not represented as photographs or real sculptures.
 - Game and gallery music consists of original procedural Web Audio compositions generated at runtime; no third-party tracks, samples, or streaming services are used.
@@ -154,6 +163,6 @@ These modules are intentionally absent rather than represented by decorative but
 - All seven acquisition channels, complex negotiations, financing, taxes, and complete accounting statements.
 - Backup restore/import, PostgreSQL migration, authentication, and multi-user deployment.
 - Advanced long-term artist career simulation and the complete competitor strategy set; recurring production currently covers fictional living artists only.
-- The complete open-city/driving expansion: only the Fase 1 exploration slice described above is present. Driving, vehicles, taxi/chauffeur, A* turn-by-turn UI, traffic, pedestrians, traffic lights, weather/day-night, interiors, appointment travel outcomes, remaining districts and travel persistence are intentionally not represented as working features yet.
+- Fasi 3–5 of the open-city expansion: taxi/chauffeur/automatic travel, A* turn-by-turn UI, traffic, pedestrians, traffic lights, weather/day-night, enterable interiors, appointment travel outcomes and remaining districts are intentionally not represented as working features yet. Fase 2 covers only the personal-vehicle perimeter and limits documented above.
 
 The real-estate OSM fallback contains major roads and water. The city module uses separate, more detailed local derivatives and does not request live tiles.

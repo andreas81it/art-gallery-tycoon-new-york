@@ -35,6 +35,7 @@ import type {
   Transaction,
   ValuationPoint,
 } from '../../shared/types';
+import type { CityGarage, CityVehiclePosition, VehicleCatalogKey } from '../../shared/vehicle';
 
 export interface ArtworkDetail {
   artwork: Artwork;
@@ -67,6 +68,11 @@ export interface InstallationMutation {
 
 export interface ConservationMutation {
   artwork: Artwork;
+  dashboard: DashboardData;
+}
+
+export interface GarageMutation {
+  garage: CityGarage;
   dashboard: DashboardData;
 }
 
@@ -105,6 +111,10 @@ export const api = {
   deleteSave: (saveId: string) => request<void>(`/api/saves/${saveId}`, { method: 'DELETE' }),
   dashboard: (saveId: string) => request<DashboardData>(`/api/saves/${saveId}`),
   updateSettings: (saveId: string, input: { quality?: 'high' | 'medium' | 'low'; soundtrackEnabled?: boolean; soundtrackVolume?: number }) => request<DashboardData>(`/api/saves/${saveId}/settings`, { method: 'PATCH', body: input }),
+  garage: (saveId: string) => request<CityGarage>(`/api/saves/${saveId}/garage`),
+  purchaseVehicle: (saveId: string, catalogKey: VehicleCatalogKey, color: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/purchase`, { method: 'POST', body: { catalogKey, color } }),
+  activateVehicle: (saveId: string, vehicleId: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/${vehicleId}/active`, { method: 'POST' }),
+  saveVehiclePosition: (saveId: string, vehicleId: string, position: CityVehiclePosition) => request<CityGarage>(`/api/saves/${saveId}/garage/${vehicleId}/position`, { method: 'PATCH', body: position }),
   properties: (saveId: string) => request<Property[]>(`/api/saves/${saveId}/properties`),
   acquireProperty: (saveId: string, propertyId: string, mode: 'purchase' | 'rent') => request<DashboardData>(`/api/saves/${saveId}/properties/${propertyId}/acquire`, { method: 'POST', body: { mode } }),
   galleryPlan: (saveId: string, playerPropertyId: string) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/plan`),
