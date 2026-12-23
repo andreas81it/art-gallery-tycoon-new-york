@@ -108,7 +108,7 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
       floorMesh.receiveShadow = true;
       floorGroup.add(floorMesh);
       const wallMaterial = new THREE.MeshStandardMaterial({ color: room.wallColor || '#eee9dd', roughness: 0.95, transparent: true, opacity: 0.92 });
-      const wallHeight = Math.min(1.35, room.height);
+      const wallHeight = Math.min(0.9, room.height);
       const walls: [number, number, number, number, number, number][] = [
         [room.width, wallHeight, 0.12, room.x, wallHeight / 2, room.z - room.depth / 2],
         [room.width, wallHeight, 0.12, room.x, wallHeight / 2, room.z + room.depth / 2],
@@ -294,7 +294,7 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointermove', onPointerMove);
 
-    const radius = Math.max(9, simulation.floor.width * 0.72 + simulation.floor.depth * 0.35);
+    const radius = Math.max(8, simulation.floor.width * 0.66 + simulation.floor.depth * 0.32);
     const clock = new THREE.Clock();
     let elapsed = 0;
     let lastLive = 0;
@@ -319,8 +319,8 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
         curator.mesh.rotation.y = Math.sin(elapsed * 0.6 + curator.phase) * 0.6;
         animateCharacter(curator.rig, elapsed * 0.6 + curator.phase, false);
       }
-      camera.position.set(center.x + Math.sin(angle) * radius, radius * 0.72, center.z + Math.cos(angle) * radius);
-      camera.lookAt(center.x, 0.4, center.z);
+      camera.position.set(center.x + Math.sin(angle) * radius, radius * 0.62, center.z + Math.cos(angle) * radius);
+      camera.lookAt(center.x, 0.65, center.z);
       renderer.render(scene, camera);
       frame += 1;
       if (frame % 30 === 0 && elapsed - lastLive > 0.4) {
