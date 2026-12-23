@@ -67,6 +67,15 @@ describe('personal vehicle controller', () => {
     expect(parked.z).toBe(0);
   });
 
+  it('steers left and right in the same direction as the driver view', () => {
+    const left = stepVehicle(moving({ speed: 8 }), { ...NEUTRAL_VEHICLE_INPUT, steering: -1 }, specs, 0.05);
+    const right = stepVehicle(moving({ speed: 8 }), { ...NEUTRAL_VEHICLE_INPUT, steering: 1 }, specs, 0.05);
+    expect(left.heading).toBeGreaterThan(0);
+    expect(left.x).toBeGreaterThan(0);
+    expect(right.heading).toBeLessThan(0);
+    expect(right.x).toBeLessThan(0);
+  });
+
   it('reduces steering at speed and stops with the handbrake', () => {
     let low = moving({ speed: 2 });
     let high = moving({ speed: 25 });

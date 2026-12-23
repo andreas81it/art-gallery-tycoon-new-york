@@ -85,7 +85,7 @@ export function stepVehicle(
   if (Math.abs(speed) < 0.015 && accelerator === 0 && reverse === 0) speed = 0;
 
   const steeringLimit = specs.steering / (1 + Math.abs(speed) * 0.12);
-  const targetSteering = steeringInput * steeringLimit;
+  const targetSteering = -steeringInput * steeringLimit;
   const steeringRate = Math.abs(steeringInput) > 0.01 ? 2.7 : 4.2;
   const steering = moveTowards(state.steering, targetSteering, steeringRate * dt);
   const heading = state.heading + speed / specs.wheelBase * Math.tan(steering) * 0.42 * dt;
