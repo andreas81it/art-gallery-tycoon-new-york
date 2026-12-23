@@ -1,0 +1,30 @@
+.city-life-hud { position: absolute; z-index: 4; right: 12px; bottom: 96px; display: flex; width: 238px; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid rgb(199 174 115 / 32%); background: rgb(25 28 24 / 86%); color: #f3ecdd; box-shadow: 0 4px 18px rgb(0 0 0 / 18%); backdrop-filter: blur(7px); pointer-events: none; }
+.city-life-primary { display: flex; align-items: center; gap: 6px; }
+.city-life-primary svg { color: #f2d99d; }
+.city-life-primary strong { color: #f2d99d; font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+.city-life-primary span { margin-left: auto; color: #d5d9cf; font-size: 9px; text-align: right; }
+.city-life-secondary { display: flex; justify-content: space-between; gap: 8px; color: #d5d9cf; font-size: 9px; }
+.city-life-secondary span:first-child { color: #f2d99d; }
+.city-life-signal { display: flex; align-items: center; gap: 6px; padding-top: 5px; border-top: 1px solid rgb(255 255 255 / 12%); color: #d5d9cf; font-size: 9px; }
+.signal-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #78817a; box-shadow: 0 0 0 3px rgb(120 129 122 / 14%); }
+.signal-dot.signal-green { background: #55d88a; box-shadow: 0 0 0 3px rgb(85 216 138 / 16%); }
+.signal-dot.signal-yellow { background: #f2cf5b; box-shadow: 0 0 0 3px rgb(242 207 91 / 16%); }
+.signal-dot.signal-red { background: #ed6a5e; box-shadow: 0 0 0 3px rgb(237 106 94 / 16%); }
+.city-life-hud small { color: #aeb9ac; font-size: 8px; line-height: 1.45; }
+.city-drive-hud { top: 98px; }
+.city-transport-hud { top: 98px; }
+@media (max-width: 1250px) {
+  .city-life-hud { width: 210px; }
+  .city-life-primary span { font-size: 8px; }
+}
+@media (max-width: 820px) {
+  .city-life-hud { bottom: 120px; width: 196px; padding: 8px; }
+  .city-life-secondary { flex-direction: column; gap: 3px; }
+  .city-drive-hud, .city-transport-hud { top: 98px; }
+}
+@media (max-width: 560px) {
+  .city-life-hud { right: 8px; bottom: 142px; left: 8px; width: auto; max-width: 210px; margin-left: auto; }
+  .city-life-primary span { max-width: 112px; }
+  .city-life-hud small { display: none; }
+  .city-drive-hud, .city-transport-hud { top: 98px; }
+}

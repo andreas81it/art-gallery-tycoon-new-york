@@ -10,9 +10,11 @@ export interface SaveSummary {
   accent: string;
   philosophy: string;
   specialization: string;
+  seed: string;
   week: number;
   gameDate: string;
   cityTimeMinutes: number;
+  cityDayOffset: number;
   cash: number;
   reputation: number;
   settings: { quality: 'high' | 'medium' | 'low'; soundtrackEnabled: boolean; soundtrackVolume: number };

@@ -16,6 +16,14 @@ import {
 } from '../../../shared/city';
 import type { DashboardData, PageName, Property } from '../../../shared/types';
 import {
+  CITY_SIGNAL_LABELS,
+  EMPTY_CITY_LIFE_TELEMETRY,
+  cityEventBoost,
+  cityTimelineMinutes,
+  formatCityTime,
+  type CityLifeTelemetry,
+} from '../../../shared/city-life';
+import {
   EMPTY_TRANSPORT_TELEMETRY,
   TRANSPORT_MODE_LABELS,
   type CityTransportPosition,
@@ -48,7 +56,29 @@ import { CityTransportPanel } from './CityTransportPanel';
 
 const EXPLORE_CAMERA_MODES: CityCameraMode[] = ['top', 'isometric', 'free', 'cinematic'];
 const DRIVING_CAMERA_MODES: CityCameraMode[] = ['chase', 'cockpit', 'cinematic', 'top'];
-const COLLISION_LABELS = { building: 'Ostacolo: edificio', road: 'Limite della carreggiata', bounds: 'Limite del quartiere' };
+const COLLISION_LABELS = {
+  building: 'Ostacolo: edificio',
+  road: 'Limite della carreggiata',
+  bounds: 'Limite del quartiere',
+  vehicle: 'Ostacolo: veicolo',
+  pedestrian: 'Attenzione: pedone',
+};
+
+function mergeCityClockDashboard(current: DashboardData, next: DashboardData): DashboardData {
+  if (current.save.week !== next.save.week || current.save.gameDate !== next.save.gameDate) return current;
+  const currentAbsolute = cityTimelineMinutes(current.save.cityDayOffset, current.save.cityTimeMinutes);
+  const nextAbsolute = cityTimelineMinutes(next.save.cityDayOffset, next.save.cityTimeMinutes);
+  if (nextAbsolute < currentAbsolute) return current;
+  return {
+    ...current,
+    save: {
+      ...current.save,
+      cityTimeMinutes: next.save.cityTimeMinutes,
+      cityDayOffset: next.save.cityDayOffset,
+      updatedAt: next.save.updatedAt,
+    },
+  };
+}
 
 export function CityExperience({ dashboard, properties, navigate, notify, onDashboard }: {
   dashboard: DashboardData;
@@ -75,6 +105,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const [garageBusy, setGarageBusy] = useState(false);
   const [telemetry, setTelemetry] = useState<CityVehicleTelemetry>({ ...EMPTY_VEHICLE_TELEMETRY });
   const [transportTelemetry, setTransportTelemetry] = useState<CityTransportTelemetry>({ ...EMPTY_TRANSPORT_TELEMETRY });
+  const [lifeTelemetry, setLifeTelemetry] = useState<CityLifeTelemetry>({ ...EMPTY_CITY_LIFE_TELEMETRY });
   const [activeTrip, setActiveTrip] = useState<CityTransportTrip | null>(null);
   const [transportBusy, setTransportBusy] = useState(false);
   const [appointmentId, setAppointmentId] = useState<string | null>(null);
@@ -91,8 +122,11 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const navigateWhenReadyRef = useRef(false);
   const transportProgressSequence = useRef(0);
   const transportMutationSequence = useRef(0);
+  const transportWaitApplied = useRef<Set<string>>(new Set());
   const quality = dashboard.save.settings.quality;
   const saveId = dashboard.save.id;
+  const dashboardRef = useRef(dashboard);
+  dashboardRef.current = dashboard;
   const destinations = useMemo(() => data ? destinationsForDistrict(data, properties) : [], [data, properties]);
   cameraModeRef.current = cameraMode;
 
@@ -172,6 +206,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   useEffect(() => {
     let active = true;
+    transportWaitApplied.current.clear();
     updateActiveTrip(null);
     setTransportTelemetry({ ...EMPTY_TRANSPORT_TELEMETRY });
     setAppointmentId(null);
@@ -182,6 +217,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
         ? { appointmentId: trip.appointmentId ?? '', destination: trip.destination }
         : requested;
       if (trip) {
+        if (trip.status === 'in_progress') transportWaitApplied.current.add(trip.id);
         updateActiveTrip(trip);
         setAppointmentId(trip.appointmentId);
       }
@@ -301,11 +337,25 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   }, [saveId, notify, updateGarage]);
 
   const handleTransportTelemetry = useCallback((next: CityTransportTelemetry) => setTransportTelemetry(next), []);
+  const handleLifeTelemetry = useCallback((next: CityLifeTelemetry) => setLifeTelemetry(next), []);
+  const handleCityClockPersist = useCallback((deltaMinutes: number): Promise<boolean> => {
+    return api.advanceCityTime(saveId, deltaMinutes).then((next) => {
+      if (mountedRef.current) onDashboard(mergeCityClockDashboard(dashboardRef.current, next));
+      return true;
+    }).catch((reason) => {
+      if (mountedRef.current) notify(reason instanceof Error ? reason.message : 'Salvataggio orario città non riuscito', 'error');
+      return false;
+    });
+  }, [saveId, notify, onDashboard]);
   const handleTransportStart = useCallback((trip: CityTransportTrip, position: CityTransportPosition) => {
     const sequence = ++transportMutationSequence.current;
     setTransportBusy(true);
     api.updateTransport(saveId, trip.id, { action: 'start', position }).then((result) => {
       if (sequence !== transportMutationSequence.current) return;
+      if (!transportWaitApplied.current.has(trip.id)) {
+        worldRef.current?.addExternalCityMinutes(trip.waitGameMinutes);
+        transportWaitApplied.current.add(trip.id);
+      }
       updateActiveTrip(result.trip);
       if (result.dashboard) onDashboard(result.dashboard);
     }).catch((reason) => {
@@ -332,6 +382,10 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     setTransportBusy(true);
     api.updateTransport(saveId, trip.id, { action: 'complete', position }).then(async (result) => {
       if (sequence !== transportMutationSequence.current) return;
+      const waitApplied = transportWaitApplied.current.has(trip.id)
+        || (activeTripRef.current?.id === trip.id && activeTripRef.current.status === 'in_progress');
+      worldRef.current?.addExternalCityMinutes(trip.travelGameMinutes + (waitApplied ? 0 : trip.waitGameMinutes));
+      transportWaitApplied.current.delete(trip.id);
       updateActiveTrip(result.trip);
       if (result.dashboard) onDashboard(result.dashboard);
       if (trip.mode === 'automatic') updateGarage(await api.garage(saveId));
@@ -356,6 +410,16 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
         world = new CityWorldManager({
           container: canvasContainer.current,
           quality,
+          lifeContext: {
+            seed: dashboard.save.seed,
+            week: dashboard.save.week,
+            gameDate: dashboard.save.gameDate,
+            districtId: data.id,
+            eventBoost: cityEventBoost(dashboard.life.events, dashboard.save.week),
+          },
+          initialCityMinutes: cityTimelineMinutes(dashboard.save.cityDayOffset, dashboard.save.cityTimeMinutes),
+          onLifeTelemetry: handleLifeTelemetry,
+          onCityClockPersist: handleCityClockPersist,
           onSelect: handleWorldSelect,
           onStats: handleStats,
           onCameraChange: handleCameraChange,
@@ -385,7 +449,23 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       startedTransportRef.current = null;
       setWorldReady(false);
     };
-  }, [view, data, destinations, quality, handleWorldSelect, handleStats, handleCameraChange, handleWorldError, handleVehicleTelemetry, handleVehiclePersist, handleVehicleNotice, handleTransportTelemetry, handleTransportStart, handleTransportProgress, handleTransportArrived]);
+  }, [view, data, destinations, quality, handleWorldSelect, handleStats, handleCameraChange, handleWorldError, handleVehicleTelemetry, handleVehiclePersist, handleVehicleNotice, handleTransportTelemetry, handleTransportStart, handleTransportProgress, handleTransportArrived, handleLifeTelemetry, handleCityClockPersist]);
+
+  useEffect(() => {
+    if (!worldReady) return;
+    worldRef.current?.setLifeContext({
+      seed: dashboard.save.seed,
+      week: dashboard.save.week,
+      gameDate: dashboard.save.gameDate,
+      districtId: data?.id ?? 'chelsea',
+      eventBoost: cityEventBoost(dashboard.life.events, dashboard.save.week),
+    });
+  }, [worldReady, dashboard.save.seed, dashboard.save.week, dashboard.save.gameDate, dashboard.life.events, data?.id]);
+
+  useEffect(() => {
+    if (!worldReady) return;
+    worldRef.current?.setCityTime(cityTimelineMinutes(dashboard.save.cityDayOffset, dashboard.save.cityTimeMinutes));
+  }, [worldReady, dashboard.save.week, dashboard.save.gameDate]);
 
   useEffect(() => {
     if (!worldReady) return;
@@ -553,6 +633,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     try {
       const result = await api.updateTransport(saveId, trip.id, { action: 'cancel' });
       if (sequence !== transportMutationSequence.current) return;
+      transportWaitApplied.current.delete(trip.id);
       updateActiveTrip(result.trip);
       if (result.dashboard) onDashboard(result.dashboard);
       startedTransportRef.current = null;
@@ -605,7 +686,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const districtSummary = index?.districts.find((item) => item.id === districtId) ?? null;
   const cameraModes = telemetry.driving || transportRunning ? DRIVING_CAMERA_MODES : EXPLORE_CAMERA_MODES;
   const speed = Math.abs(Math.round(telemetry.driving ? telemetry.speedKmh : transportTelemetry.speedKmh));
-  const cityTime = `${String(Math.floor(dashboard.save.cityTimeMinutes / 60) % 24).padStart(2, '0')}:${String(dashboard.save.cityTimeMinutes % 60).padStart(2, '0')}`;
+  const cityTime = view === 'explore' && worldReady ? lifeTelemetry.timeLabel : formatCityTime(dashboard.save.cityTimeMinutes);
   const panelPosition = transportRunning ? transportTelemetry : telemetry.vehicleId ? telemetry : origin;
 
   if (indexError) return <EmptyState icon={<MapIcon size={26} />} title="Mappa città non disponibile" description={indexError} />;
@@ -613,7 +694,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   return (
     <div className="city-experience">
-      <div className="info-banner"><Info size={17} /><p><strong>Fase 3 · navigazione e trasporti.</strong> Percorsi A*, istruzioni, taxi, autista e trasferimento automatico sono collegati a costi, orario e appuntamenti. Traffico NPC, semafori, pedoni e meteo restano nella Fase 4.</p></div>
+      <div className="info-banner"><Info size={17} /><p><strong>Fase 4 · città viva.</strong> Traffico NPC direzionale, semafori, pedoni, ciclo giorno/notte e meteo locale sono attivi nell’esplorazione 3D. La simulazione è limitata per qualità e distanza; gli interni e le interazioni professionali complete restano nella Fase 5.</p></div>
       <div className="city-toolbar panel">
         <div className="city-view-tabs" role="tablist" aria-label="Vista della città">
           <button role="tab" aria-selected={view === 'map' && !garageOpen} className={cx(view === 'map' && !garageOpen && 'active')} onClick={() => { setGarageOpen(false); setView('map'); }}><MapIcon size={15} /> Mappa generale</button>
@@ -634,7 +715,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
           </section>
           <aside className="city-map-sidebar">
             <section className="panel city-district-detail">
-              <span className="eyebrow">NEW YORK · FASE 3</span>
+              <span className="eyebrow">NEW YORK · FASE 4</span>
               <h2>{districtSummary?.name ?? 'Scegli un quartiere'}</h2>
               <p className="city-map-clock"><Clock size={14} /> Orario cittadino · {cityTime}</p>
               {activeTrip && (activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') && <div className="city-map-active-trip" data-trip-id={activeTrip.id}><Navigation size={16} /><div><strong>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</strong><span>{activeTrip.destination.name} · {Math.round(activeTrip.progress * 100)}%</span></div><button className="button button-primary button-small" onClick={resumeTransport}>Riprendi</button></div>}
@@ -668,6 +749,12 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
             {!worldReady && !worldError && <div className="city-world-loading"><LoadingBlock label="Generazione della geometria 3D e dei marker" /></div>}
             {worldError && <div className="city-world-error"><Info size={22} /><strong>Vista 3D non disponibile</strong><p>{worldError}</p><button className="button button-outline" onClick={() => setView('map')}>Torna alla mappa</button></div>}
             <div className="city-viewport-top"><span className="city-live-badge"><i /> {data?.name} · {CITY_CAMERA_LABELS[cameraMode]}</span><span className="city-quality-badge"><Clock size={11} /> {cityTime} · Qualità {quality === 'high' ? 'alta' : quality === 'medium' ? 'bilanciata' : 'essenziale'}</span></div>
+            {worldReady && <div className="city-life-hud" data-time-minutes={lifeTelemetry.minutes} data-day-offset={lifeTelemetry.dayOffset} data-weather={lifeTelemetry.weather} data-density={lifeTelemetry.density} data-signal={lifeTelemetry.signal} data-active-vehicles={lifeTelemetry.activeVehicles} data-active-pedestrians={lifeTelemetry.activePedestrians} data-nearby-vehicles={lifeTelemetry.nearbyVehicles} data-nearby-pedestrians={lifeTelemetry.nearbyPedestrians} data-far-vehicles={lifeTelemetry.farVehicles} data-far-pedestrians={lifeTelemetry.farPedestrians} data-vehicle-cap={lifeTelemetry.vehicleCap} data-pedestrian-cap={lifeTelemetry.pedestrianCap} data-traffic-x={lifeTelemetry.trafficX} data-traffic-z={lifeTelemetry.trafficZ} data-traffic-speed={lifeTelemetry.trafficSpeedKmh} data-pedestrian-x={lifeTelemetry.pedestrianX} data-pedestrian-z={lifeTelemetry.pedestrianZ} data-grip={lifeTelemetry.grip}>
+              <div className="city-life-primary"><Clock size={13} /><strong>{lifeTelemetry.timeLabel}</strong><span>{lifeTelemetry.phaseLabel} · {lifeTelemetry.weatherLabel}{lifeTelemetry.dayOffset > 0 ? ` · G+${lifeTelemetry.dayOffset}` : ''}</span></div>
+              <div className="city-life-secondary"><span>{lifeTelemetry.densityLabel}</span><span>{lifeTelemetry.activeVehicles} veicoli · {lifeTelemetry.activePedestrians} pedoni</span></div>
+              <div className="city-life-signal"><i className={cx('signal-dot', `signal-${lifeTelemetry.signal}`)} /><span>Semaforo: {CITY_SIGNAL_LABELS[lifeTelemetry.signal]}{lifeTelemetry.signal !== 'unknown' ? ` · ${lifeTelemetry.signalSeconds}s` : ''}</span></div>
+              <small>Zone near/middle/far · aderenza {Math.round(lifeTelemetry.grip * 100)}% · visibilità {Math.round(lifeTelemetry.visibility)} m</small>
+            </div>}
             {activeVehicle && !transportRunning && <button className="city-vehicle-entry" disabled={!worldReady || garageBusy} onClick={() => telemetry.driving ? worldRef.current?.exitActiveVehicle() : worldRef.current?.enterActiveVehicle()}><KeyRound size={14} />{telemetry.driving ? 'Esci dall’auto · E' : `Guida ${activeSpecs?.name ?? 'auto'} · E`}</button>}
             {(telemetry.driving || garageOpen) && telemetry.vehicleId && <div className="city-drive-hud" data-x={telemetry.x} data-z={telemetry.z} data-heading={telemetry.heading} data-speed={telemetry.speedKmh} data-gear={telemetry.gear}>
               <div className="city-speed-block"><Gauge size={17} /><strong className="city-speed-value">{speed}</strong><span>km/h</span><b>{telemetry.gear}</b></div>

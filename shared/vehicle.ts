@@ -115,7 +115,7 @@ export interface CityGarage {
   activeVehicleId: string | null;
 }
 
-export type VehicleCollisionKind = 'building' | 'road' | 'bounds' | null;
+export type VehicleCollisionKind = 'building' | 'road' | 'bounds' | 'vehicle' | 'pedestrian' | null;
 
 export interface CityVehicleTelemetry {
   vehicleId: string | null;

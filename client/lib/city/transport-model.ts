@@ -9,6 +9,7 @@ export interface TransportModel {
   group: THREE.Group;
   specs: VehicleCatalogItem;
   update: (state: VehicleMotionState, input: VehicleControlInput, delta: number) => void;
+  setEnvironment?: (night: boolean) => void;
   dispose: () => void;
 }
 
@@ -76,6 +77,7 @@ export function createTransportModel(mode: TransportMode, quality: CityQuality, 
     group: model.group,
     specs,
     update: model.update,
+    setEnvironment: model.setEnvironment,
     dispose() {
       sign?.dispose();
       model.dispose();

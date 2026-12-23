@@ -1,4 +1,5 @@
 import type { CityVehiclePosition, VehicleCatalogItem } from '../../../shared/vehicle';
+import type { CityWeatherEnvironment } from './weather-manager';
 
 export interface VehicleMotionState {
   x: number;
@@ -53,6 +54,7 @@ export function stepVehicle(
   input: VehicleControlInput,
   specs: VehicleCatalogItem,
   delta: number,
+  environment: Pick<CityWeatherEnvironment, 'grip' | 'speedFactor'> = { grip: 1, speedFactor: 1 },
 ): VehicleMotionState {
   const dt = clamp(delta, 0, 0.05);
   if (dt === 0 || state.parked) return { ...state, speed: 0, steering: 0 };
@@ -60,9 +62,9 @@ export function stepVehicle(
   const brake = clamp(input.brake);
   const reverse = clamp(input.reverse);
   const steeringInput = clamp(input.steering, -1, 1);
-  const maximumSpeed = specs.topSpeedKmh / 3.6;
-  const maximumReverse = 8;
-  const traction = specs.drivetrain === 'AWD' ? 1.06 : specs.drivetrain === 'FWD' ? 0.97 : 1;
+  const maximumSpeed = specs.topSpeedKmh / 3.6 * environment.speedFactor;
+  const maximumReverse = 8 * environment.speedFactor;
+  const traction = (specs.drivetrain === 'AWD' ? 1.06 : specs.drivetrain === 'FWD' ? 0.97 : 1) * environment.grip;
   const massFactor = clamp(1700 / specs.mass, 0.76, 1.12);
   let speed = state.speed;
 
@@ -74,8 +76,8 @@ export function stepVehicle(
     if (speed > 0.25) speed = moveTowards(speed, 0, specs.braking * reverse * dt);
     else speed -= specs.acceleration * 0.55 * traction * reverse * dt;
   }
-  if (brake > 0) speed = moveTowards(speed, 0, specs.braking * brake * dt);
-  if (input.handbrake) speed = moveTowards(speed, 0, specs.braking * 1.3 * dt);
+  if (brake > 0) speed = moveTowards(speed, 0, specs.braking * brake * environment.grip * dt);
+  if (input.handbrake) speed = moveTowards(speed, 0, specs.braking * 1.3 * environment.grip * dt);
   if (accelerator === 0 && reverse === 0 && brake === 0 && !input.handbrake) {
     const rollingResistance = 0.42 + Math.abs(speed) * 0.025;
     speed = moveTowards(speed, 0, rollingResistance * dt);

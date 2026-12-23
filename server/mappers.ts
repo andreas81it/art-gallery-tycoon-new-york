@@ -28,9 +28,11 @@ export function mapSave(row: Row): SaveSummary {
     accent: String(row.accent),
     philosophy: String(row.philosophy),
     specialization: String(row.specialization),
+    seed: String(row.seed),
     week: Number(row.week),
     gameDate: String(row.game_date),
     cityTimeMinutes: Number(row.city_time_minutes ?? 540),
+    cityDayOffset: Number(row.city_day_offset ?? 0),
     cash: Number(row.cash),
     reputation: Number(row.reputation_commercial),
     settings: {

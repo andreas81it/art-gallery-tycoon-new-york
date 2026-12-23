@@ -13,6 +13,7 @@ import {
 } from '../shared/transport.js';
 import type { Row } from './db.js';
 import { insertNews, insertTransaction } from './ledger.js';
+import { advanceCityTime } from './city-time.js';
 
 export class TransportError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -188,9 +189,7 @@ function updateAppointmentTravel(database: DatabaseSync, saveId: string, appoint
 }
 
 function addGameMinutes(database: DatabaseSync, saveId: string, minutes: number, now: string): void {
-  if (minutes <= 0) return;
-  database.prepare('UPDATE saves SET city_time_minutes = (COALESCE(city_time_minutes, 540) + ?) % 1440, updated_at = ? WHERE id = ?')
-    .run(minutes, now, saveId);
+  advanceCityTime(database, saveId, minutes, now);
 }
 
 export function createTransportTrip(database: DatabaseSync, saveId: string, body: unknown): CityTransportTrip {
