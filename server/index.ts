@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import type { EventConfiguration, EventQuote, NewGameInput, Paginated } from '../shared/types.js';
+import type { AppointmentKind, AppointmentSlot, AppointmentStatus, EventConfiguration, EventQuote, NewGameInput, Paginated } from '../shared/types.js';
 import { createRandom, roundMoney } from '../shared/rng.js';
 import { createDatabase, localId, type Row } from './db.js';
 import { createGame } from './seed.js';
@@ -28,6 +28,11 @@ import { assignArtworkToFloor, assignInstallationToFloor, removeArtworkPlacement
 import { eventQuoteForProperty, listEvents, mapEvent } from './events.js';
 import { getEventExperience } from './event-experience.js';
 import { contractFeePerYear, getActiveContract, mapContract } from './artists.js';
+import {
+  APPOINTMENT_KIND_LABELS, APPOINTMENT_SLOTS, createAppointment, ensureInitialRelationships, ensureLifeSchema,
+  getConversation, getGalleryLife, listAppointments, listRelationships, replyConversation,
+  rescheduleAppointment, updateAppointmentStatus,
+} from './life.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -118,8 +123,35 @@ function minimumBid(auction: Row): number {
     : Number(auction.current_bid) + Number(auction.minimum_increment);
 }
 
+function validDay(value: unknown): number {
+  const day = Number(value);
+  if (!Number.isInteger(day) || day < 0 || day > 6) throw new ApiError(400, 'Giorno non valido');
+  return day;
+}
+
+function validSlot(value: unknown): AppointmentSlot {
+  const slot = String(value ?? '') as AppointmentSlot;
+  if (!APPOINTMENT_SLOTS.includes(slot)) throw new ApiError(400, 'Fascia oraria non valida');
+  return slot;
+}
+
+function validKind(value: unknown): AppointmentKind {
+  const kind = String(value ?? '') as AppointmentKind;
+  if (!(kind in APPOINTMENT_KIND_LABELS)) throw new ApiError(400, 'Tipologia di appuntamento non valida');
+  return kind;
+}
+
+function validWeek(value: unknown, currentWeek: number): number {
+  const week = Number(value ?? currentWeek);
+  if (!Number.isInteger(week) || week < currentWeek || week > currentWeek + 8) {
+    throw new ApiError(400, 'Scegli una settimana tra quella corrente e le successive 8');
+  }
+  return week;
+}
+
 export function createApp(database: DatabaseSync) {
   const app = express();
+  ensureLifeSchema(database);
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_request, response) => {
@@ -863,6 +895,113 @@ export function createApp(database: DatabaseSync) {
     response.status(201).json({ event: mapEvent(row), events: listEvents(database, saveId), dashboard: getDashboard(database, saveId) });
   });
 
+  app.get('/api/saves/:saveId/life', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    response.json(getGalleryLife(database, request.params.saveId, Number(save.week), String(save.game_date)));
+  });
+
+  app.get('/api/saves/:saveId/appointments', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    const requested = Number(request.query.week ?? save.week);
+    const week = Number.isInteger(requested) && requested >= 0 ? requested : Number(save.week);
+    response.json(listAppointments(database, request.params.saveId, week));
+  });
+
+  app.post('/api/saves/:saveId/appointments', (request, response) => {
+    const saveId = request.params.saveId;
+    const appointment = transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const currentWeek = Number(save.week);
+      const title = String(request.body?.title ?? '').trim();
+      if (title.length < 3 || title.length > 120) throw new ApiError(400, 'Il titolo deve contenere da 3 a 120 caratteri');
+      return createAppointment(database, saveId, {
+        week: validWeek(request.body?.week, currentWeek),
+        day: validDay(request.body?.day),
+        slot: validSlot(request.body?.slot),
+        kind: validKind(request.body?.kind),
+        title,
+        npcKey: request.body?.npcKey ? String(request.body.npcKey) : null,
+        npcName: String(request.body?.npcName ?? '').slice(0, 120),
+        notes: String(request.body?.notes ?? '').slice(0, 500),
+        status: 'accepted',
+        createdWeek: currentWeek,
+      });
+    });
+    response.status(201).json(appointment);
+  });
+
+  app.post('/api/saves/:saveId/appointments/:appointmentId/status', (request, response) => {
+    const saveId = request.params.saveId;
+    const appointmentId = request.params.appointmentId;
+    const appointment = transaction(database, () => {
+      requireSave(database, saveId);
+      const existing = database.prepare('SELECT * FROM appointments WHERE id = ? AND save_id = ?').get(appointmentId, saveId) as Row | undefined;
+      if (!existing) throw new ApiError(404, 'Appuntamento non trovato');
+      if (!['proposed', 'accepted', 'delegated'].includes(String(existing.status))) throw new ApiError(409, 'Questo appuntamento è già stato concluso o rifiutato');
+      const status = String(request.body?.status ?? '') as AppointmentStatus;
+      if (!['accepted', 'declined', 'delegated'].includes(status)) throw new ApiError(400, 'Stato non valido');
+      let delegated: { id: string; name: string } | null | undefined;
+      if (status === 'delegated') {
+        const employee = database.prepare("SELECT id, name FROM employees WHERE id = ? AND save_id = ? AND status = 'active'").get(String(request.body?.delegatedTo ?? ''), saveId) as Row | undefined;
+        if (!employee) throw new ApiError(400, 'Seleziona un dipendente attivo a cui delegare');
+        delegated = { id: String(employee.id), name: String(employee.name) };
+      } else if (status === 'accepted') {
+        delegated = null;
+      }
+      return updateAppointmentStatus(database, saveId, appointmentId, status, delegated)!;
+    });
+    response.json(appointment);
+  });
+
+  app.post('/api/saves/:saveId/appointments/:appointmentId/reschedule', (request, response) => {
+    const saveId = request.params.saveId;
+    const appointmentId = request.params.appointmentId;
+    const appointment = transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const existing = database.prepare('SELECT * FROM appointments WHERE id = ? AND save_id = ?').get(appointmentId, saveId) as Row | undefined;
+      if (!existing) throw new ApiError(404, 'Appuntamento non trovato');
+      if (!['proposed', 'accepted', 'delegated'].includes(String(existing.status))) throw new ApiError(409, 'Questo appuntamento è già stato concluso o rifiutato');
+      const updated = rescheduleAppointment(
+        database, saveId, appointmentId,
+        validWeek(request.body?.week, Number(save.week)),
+        validDay(request.body?.day),
+        validSlot(request.body?.slot),
+      );
+      return updated!;
+    });
+    response.json(appointment);
+  });
+
+  app.get('/api/saves/:saveId/relationships', (request, response) => {
+    const saveId = request.params.saveId;
+    requireSave(database, saveId);
+    ensureInitialRelationships(database, saveId);
+    response.json(listRelationships(database, saveId, 100));
+  });
+
+  app.get('/api/saves/:saveId/conversation', (request, response) => {
+    const save = requireSave(database, request.params.saveId);
+    const turn = getConversation(database, request.params.saveId, String(request.query.npcKey ?? ''), Number(save.week));
+    if (!turn) throw new ApiError(404, 'Personaggio non trovato');
+    response.json(turn);
+  });
+
+  app.post('/api/saves/:saveId/conversation/reply', (request, response) => {
+    const saveId = request.params.saveId;
+    const reply = transaction(database, () => {
+      const save = requireSave(database, saveId);
+      const result = replyConversation(
+        database, saveId,
+        String(request.body?.npcKey ?? ''),
+        String(request.body?.optionId ?? ''),
+        Number(save.week),
+      );
+      if (!result) throw new ApiError(404, 'Conversazione non disponibile');
+      return result;
+    });
+    response.json(reply);
+  });
+
   app.post('/api/saves/:saveId/simulate', (request, response) => {
     const saveId = request.params.saveId;
     requireSave(database, saveId);
@@ -898,7 +1037,7 @@ export function createApp(database: DatabaseSync) {
     const tables = [
       'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artwork_placements', 'employees', 'gallery_installations',
       'gallery_events', 'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
-      'news', 'weekly_reports', 'market_indices',
+      'news', 'weekly_reports', 'market_indices', 'relationships', 'appointments', 'life_events',
     ];
     const data: Record<string, unknown> = { save };
     for (const table of tables) {

@@ -2,6 +2,7 @@ import { ArrowRight, ArrowUpRight, Building2, Images, MapPin, TrendingUp, Wallet
 import type { GamePageProps } from '../lib/page';
 import { formatDate, formatMoney, formatPercent } from '../lib/format';
 import { EmptyState, Sparkline } from './ui';
+import { GalleryLifePanel } from './GalleryLifePanel';
 
 export function DashboardPage({ dashboard, navigate }: GamePageProps) {
   const { metrics, save, reputation } = dashboard;
@@ -20,6 +21,7 @@ export function DashboardPage({ dashboard, navigate }: GamePageProps) {
   return (
     <div className="dashboard-page">
       <section className="welcome-row"><div><span className="eyebrow">Buongiorno, {save.ownerName.split(' ')[0]}</span><h2>La tua presenza nel mondo dell’arte.</h2><p>{save.philosophy} · Specializzazione {save.specialization.toLowerCase()}</p></div><button className="button button-primary" onClick={() => navigate('market')}>Esplora il market desk <ArrowUpRight size={17} /></button></section>
+      <GalleryLifePanel life={dashboard.life} navigate={navigate} />
       <section className="metric-grid metric-grid-4">
         <article className="metric-card"><div className="metric-icon"><WalletCards size={19} /></div><span>Liquidità disponibile</span><strong>{formatMoney(metrics.cash)}</strong><small>Patrimonio netto {formatMoney(metrics.netWorth, true)}</small></article>
         <article className="metric-card"><div className="metric-icon"><Images size={19} /></div><span>Valore inventario</span><strong>{formatMoney(metrics.inventoryValue)}</strong><small>{metrics.artworkCount} {metrics.artworkCount === 1 ? 'opera posseduta' : 'opere possedute'}</small></article>

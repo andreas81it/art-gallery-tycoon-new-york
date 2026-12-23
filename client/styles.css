@@ -1027,3 +1027,140 @@ tbody tr:hover { background: #f5f1e9; }
 .gallery-property-option span { font-size: 12px; color: var(--muted); }
 .artwork-location { display: flex; align-items: center; gap: 5px; margin: 4px 0 0; font-size: 11px; color: #6b5d43; background: #f4efe4; border: 1px solid #e2d7c0; padding: 4px 7px; }
 .artwork-location svg { flex-shrink: 0; }
+
+/* Gallery Life — dashboard */
+.life-panel { margin-bottom: 18px; padding: 20px 22px; border-top: 3px solid var(--gallery-accent); }
+.life-header-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.life-today { color: var(--muted); font-size: 11px; }
+.life-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 22px; }
+.life-events { display: grid; gap: 10px; align-content: start; }
+.life-event { position: relative; display: grid; grid-template-columns: 10px 1fr; gap: 12px; padding: 12px 14px; border: 1px solid var(--stone); background: #fffdf8; }
+.life-event.important { border-color: var(--gallery-accent); background: #fbf6ea; }
+.life-event h4 { margin: 3px 0 4px; font-size: 13px; }
+.life-event p { margin: 0; color: #5c6157; font-size: 11px; line-height: 1.55; }
+.life-event-meta { color: var(--muted); font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.life-tone { width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: #b9b4a8; }
+.life-tone.positive { background: var(--positive); }
+.life-tone.negative { background: var(--negative); }
+.life-tone.neutral { background: var(--gallery-accent); }
+.life-side { display: grid; gap: 14px; align-content: start; }
+.life-block { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--stone); background: #fffdf8; }
+.life-block h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; font-size: 12px; }
+.life-block .text-button { justify-self: start; }
+.life-empty { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.life-appointment { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--stone); background: var(--paper); text-align: left; }
+.life-appointment:hover { border-color: var(--gallery-accent); }
+.life-appointment > span { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
+.life-appointment strong { font-size: 12px; }
+.status-text { font-size: 10px; color: var(--muted); }
+.status-text.proposed { color: var(--gold-dark); }
+.status-text.accepted { color: var(--positive); }
+.life-person { display: grid; grid-template-columns: 32px 1fr 70px; align-items: center; gap: 10px; padding: 6px; border: 0; background: transparent; text-align: left; }
+.life-person:hover { background: var(--ivory); }
+.life-person-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--ink-soft); color: #e4c893; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.life-person-info { display: grid; min-width: 0; }
+.life-person-info strong { font-size: 12px; }
+.life-person-info small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.life-affinity { display: block; height: 5px; background: var(--stone); }
+.life-affinity i { display: block; height: 100%; background: var(--gallery-accent); }
+.life-pending { display: grid; grid-template-columns: 24px 1fr 18px; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--gallery-accent); background: #fbf6ea; text-align: left; }
+.life-pending span { display: grid; }
+.life-pending strong { font-size: 12px; }
+.life-pending small { color: var(--muted); font-size: 10px; }
+
+/* Agenda */
+.agenda-page { display: grid; gap: 16px; }
+.agenda-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 20px; flex-wrap: wrap; }
+.agenda-week-nav { display: flex; align-items: center; gap: 12px; }
+.agenda-week-nav h3 { margin: 4px 0 0; font-size: 16px; }
+.agenda-toolbar-actions { display: flex; align-items: center; gap: 18px; }
+.agenda-toolbar-actions p { max-width: 460px; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.agenda-create { padding: 18px 20px; }
+.agenda-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.agenda-create-grid label, .appointment-delegate label, .appointment-reschedule label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.agenda-create-grid input, .agenda-create-grid select, .appointment-delegate select, .appointment-reschedule select { width: 100%; min-height: 38px; border: 1px solid #d6d1c5; border-radius: 2px; padding: 8px 10px; background: #fffefa; color: var(--ink); font-size: 12px; }
+.agenda-board { padding: 18px; }
+.agenda-grid { overflow-x: auto; }
+.agenda-head-row, .agenda-row { display: grid; grid-template-columns: 104px repeat(7, minmax(128px, 1fr)); gap: 8px; min-width: 1080px; }
+.agenda-head-row { margin-bottom: 8px; }
+.agenda-day-head { display: grid; padding: 6px 8px; border-bottom: 2px solid var(--gallery-accent); }
+.agenda-day-head strong { font-size: 12px; }
+.agenda-day-head span { color: var(--muted); font-size: 9px; }
+.agenda-row { margin-bottom: 8px; }
+.agenda-slot-label { display: grid; align-content: center; gap: 2px; padding: 8px; background: var(--ivory); }
+.agenda-slot-label strong { font-size: 11px; }
+.agenda-slot-label span { color: var(--muted); font-size: 9px; }
+.agenda-cell { display: grid; gap: 6px; align-content: start; min-height: 74px; padding: 6px; border: 1px dashed var(--stone); background: #fdfcf8; }
+.agenda-cell.filled { border-style: solid; background: #fffdf8; }
+.agenda-card { display: grid; gap: 3px; padding: 8px 9px; border: 1px solid var(--stone); border-left: 3px solid var(--stone-dark); background: var(--paper); text-align: left; }
+.agenda-card:hover { border-color: var(--gallery-accent); }
+.agenda-card-kind { color: var(--muted); font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.agenda-card strong { font-size: 11px; line-height: 1.35; }
+.agenda-card small { color: var(--muted); font-size: 10px; }
+.agenda-card.status-proposed { border-left-color: var(--gold); background: #fbf6ea; }
+.agenda-card.status-accepted { border-left-color: var(--positive); }
+.agenda-card.status-delegated { border-left-color: #5b7a99; }
+.agenda-card.status-done { border-left-color: var(--positive); opacity: .75; }
+.agenda-card.status-declined, .agenda-card.status-expired { border-left-color: var(--negative); opacity: .65; }
+.status-badge { display: inline-block; width: max-content; padding: 2px 7px; border: 1px solid var(--stone); border-radius: 20px; color: var(--muted); font-size: 9px; font-weight: 600; }
+.status-badge.proposed { border-color: var(--gold); color: var(--gold-dark); }
+.status-badge.accepted, .status-badge.done { border-color: var(--positive); color: var(--positive); }
+.status-badge.delegated { border-color: #5b7a99; color: #5b7a99; }
+.status-badge.declined, .status-badge.expired { border-color: var(--negative); color: var(--negative); }
+.appointment-detail { display: grid; gap: 14px; }
+.appointment-detail-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.appointment-detail-meta > span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.appointment-person { margin: 0; font-size: 13px; }
+.appointment-notes { margin: 0; color: #5c6157; font-size: 12px; line-height: 1.6; }
+.appointment-outcome { padding: 12px 14px; border: 1px solid var(--stone); background: var(--ivory); }
+.appointment-outcome p { margin: 5px 0 0; font-size: 12px; line-height: 1.6; }
+.appointment-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.appointment-delegate { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.appointment-delegate label { flex: 1; min-width: 220px; }
+.appointment-reschedule { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--stone); }
+.appointment-reschedule > div { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.appointment-reschedule label { min-width: 130px; }
+
+/* People & conversations */
+.people-page { display: grid; gap: 16px; }
+.people-intro { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 22px; border-top: 3px solid var(--gallery-accent); }
+.people-intro h3 { margin: 5px 0 8px; font-size: 17px; }
+.people-intro p { max-width: 760px; margin: 0; color: #5c6157; font-size: 12px; line-height: 1.6; }
+.people-intro > svg { flex: 0 0 auto; color: var(--gallery-accent); }
+.people-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.people-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.person-card { display: grid; gap: 12px; align-content: start; padding: 18px; }
+.person-card > header { display: grid; grid-template-columns: 46px 1fr; gap: 12px; align-items: center; }
+.person-card h3 { margin: 3px 0 2px; font-size: 16px; }
+.person-card header small { color: var(--muted); font-size: 10px; }
+.person-avatar { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--ink-soft); color: #e4c893; font-size: 15px; font-weight: 700; text-transform: uppercase; }
+.person-personality { margin: 0; color: #5c6157; font-size: 11px; line-height: 1.55; }
+.person-meters { display: grid; gap: 6px; }
+.person-meters > div { display: grid; grid-template-columns: 60px 1fr 30px; align-items: center; gap: 8px; }
+.person-meters span { color: var(--muted); font-size: 10px; }
+.person-meters strong { font-size: 11px; text-align: right; }
+.person-track { height: 6px; background: var(--stone); }
+.person-track i { display: block; height: 100%; background: var(--gallery-accent); }
+.person-track.trust i { background: var(--positive); }
+.person-stats { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 10px; }
+.person-stats strong { color: var(--ink); }
+.person-opinion { margin: 0; padding: 10px 12px; border-left: 2px solid var(--gallery-accent); background: var(--ivory); color: #5c6157; font-size: 11px; font-style: italic; line-height: 1.55; }
+.person-notes { display: grid; gap: 5px; margin: 0; padding-left: 16px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.conversation { display: grid; gap: 16px; }
+.conversation-profile { display: grid; grid-template-columns: 46px 1fr; gap: 14px; align-items: center; }
+.conversation-profile p { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
+.conversation-bubble { padding: 14px 16px; border: 1px solid var(--stone); background: var(--ivory); }
+.conversation-bubble p { margin: 6px 0 0; font-size: 13px; line-height: 1.65; }
+.conversation-bubble.reply { border-color: var(--gallery-accent); background: #fbf6ea; }
+.conversation-bubble.reply strong { display: block; margin-top: 8px; color: var(--gold-dark); font-size: 11px; }
+.conversation-bubble.reply .text-button { margin-top: 8px; }
+.conversation-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.conversation-option { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--stone); background: var(--paper); text-align: left; }
+.conversation-option:hover:not(:disabled) { border-color: var(--gallery-accent); background: #fbf6ea; }
+.conversation-option strong { font-size: 12px; }
+.conversation-option span { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.conversation-footnote { margin: 0; color: var(--muted); font-size: 10px; }
+
+@media (max-width: 1100px) {
+  .life-grid { grid-template-columns: 1fr; }
+}

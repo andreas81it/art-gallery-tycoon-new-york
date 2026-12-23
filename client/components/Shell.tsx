@@ -1,13 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  BarChart3, Box, CalendarDays, ChevronRight, GalleryHorizontalEnd, Gavel, LayoutDashboard,
-  LogOut, Map, Menu, Newspaper, Pause, Play, Settings, Store, UsersRound, WalletCards, X,
+  BarChart3, Box, CalendarClock, CalendarDays, ChevronRight, GalleryHorizontalEnd, Gavel, LayoutDashboard,
+  LogOut, Map, Menu, Newspaper, Pause, Play, Settings, Store, Users, UsersRound, WalletCards, X,
 } from 'lucide-react';
 import type { DashboardData, PageName } from '../../shared/types';
 import { cx, formatDate, formatMoney } from '../lib/format';
 
 const NAVIGATION: { id: PageName; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'agenda', label: 'Agenda', icon: CalendarClock },
+  { id: 'people', label: 'Persone & relazioni', icon: Users },
   { id: 'map', label: 'Mappa di New York', icon: Map },
   { id: 'gallery', label: 'La mia galleria 3D', icon: Box },
   { id: 'operations', label: 'Operations', icon: UsersRound },
@@ -22,6 +24,8 @@ const NAVIGATION: { id: PageName; label: string; icon: typeof LayoutDashboard }[
 
 const TITLES: Record<PageName, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: 'Overview', title: 'Dashboard della galleria' },
+  agenda: { eyebrow: 'Professional agenda', title: 'Agenda del direttore' },
+  people: { eyebrow: 'Relationships', title: 'Persone e relazioni' },
   map: { eyebrow: 'Real estate', title: 'Mappa immobiliare di New York' },
   gallery: { eyebrow: 'Spazio espositivo', title: 'La mia galleria in 3D' },
   operations: { eyebrow: 'People & collection care', title: 'Personale, spazi e conservazione' },
