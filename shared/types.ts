@@ -1,4 +1,4 @@
-export type PageName = 'dashboard' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'finance' | 'news' | 'settings';
+export type PageName = 'dashboard' | 'agenda' | 'people' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'finance' | 'news' | 'settings';
 
 export interface SaveSummary {
   id: string;
@@ -451,6 +451,7 @@ export interface DashboardData {
   recentTransactions: Transaction[];
   recentNews: NewsEvent[];
   reports: WeeklyReport[];
+  life: GalleryLife;
   marketIndices: { category: string; change: number; value: number }[];
 }
 
@@ -541,4 +542,85 @@ export interface EventSimulation {
 export interface EventExperience {
   event: GalleryEvent;
   simulation: EventSimulation;
+}
+
+export type AppointmentKind = 'artist_meeting' | 'collector_visit' | 'private_viewing' | 'meeting' | 'negotiation' | 'studio_visit' | 'gallery_visit' | 'auction' | 'fair' | 'vernissage' | 'critic_meeting' | 'museum_visit';
+export type AppointmentStatus = 'proposed' | 'accepted' | 'declined' | 'delegated' | 'done' | 'expired';
+export type AppointmentSlot = 'morning' | 'afternoon' | 'evening';
+
+export interface Appointment {
+  id: string;
+  week: number;
+  day: number;
+  slot: AppointmentSlot;
+  kind: AppointmentKind;
+  title: string;
+  npcKey: string | null;
+  npcName: string;
+  status: AppointmentStatus;
+  delegatedTo: string | null;
+  delegatedName: string | null;
+  notes: string;
+  outcome: string | null;
+  createdWeek: number;
+}
+
+export interface Relationship {
+  npcKey: string;
+  npcType: string;
+  npcName: string;
+  subtitle: string;
+  affinity: number;
+  trust: number;
+  meetings: number;
+  sales: number;
+  lastMeetingWeek: number | null;
+  lastSaleWeek: number | null;
+  personality: string;
+  interests: string;
+  opinion: string;
+  notes: string[];
+}
+
+export interface LifeEvent {
+  id: string;
+  week: number;
+  day: number;
+  kind: string;
+  title: string;
+  body: string;
+  npcName: string | null;
+  tone: 'positive' | 'neutral' | 'negative';
+  important: boolean;
+}
+
+export interface GalleryLife {
+  week: number;
+  gameDate: string;
+  todayLabel: string;
+  events: LifeEvent[];
+  appointments: Appointment[];
+  pendingCount: number;
+  relationships: Relationship[];
+}
+
+export interface ConversationOption {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+export interface ConversationTurn {
+  npcKey: string;
+  npcName: string;
+  npcRole: string;
+  message: string;
+  options: ConversationOption[];
+}
+
+export interface ConversationReply {
+  message: string;
+  effect: string;
+  relationship: Relationship;
+  appointment: Appointment | null;
 }

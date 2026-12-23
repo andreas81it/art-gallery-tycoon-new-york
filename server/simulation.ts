@@ -9,39 +9,10 @@ import { mapReport } from './mappers.js';
 import { completeRestorations, processIncidents } from './conservation.js';
 import { getOperationalEffects, openHoursPerWeek, scheduleFromRow } from './operations.js';
 import { completeScheduledEvents } from './events.js';
+import { insertNews, insertTransaction } from './ledger.js';
+import { recordCollectorSale, simulateGalleryLife } from './life.js';
 
-export function insertTransaction(
-  database: DatabaseSync,
-  saveId: string,
-  week: number,
-  gameDate: string,
-  type: string,
-  amount: number,
-  counterparty: string,
-  description: string,
-  artworkId: string | null = null,
-): void {
-  database.prepare(`
-    INSERT INTO transactions (id, save_id, week, game_date, type, amount, counterparty, description, artwork_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(randomUUID(), saveId, week, gameDate, type, roundMoney(amount), counterparty, description, artworkId);
-}
-
-export function insertNews(
-  database: DatabaseSync,
-  saveId: string,
-  week: number,
-  gameDate: string,
-  category: string,
-  headline: string,
-  body: string,
-  tone: 'positive' | 'negative' | 'neutral' = 'neutral',
-): void {
-  database.prepare(`
-    INSERT INTO news (id, save_id, week, game_date, category, headline, body, tone)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(randomUUID(), saveId, week, gameDate, category, headline, body, tone);
-}
+export { insertNews, insertTransaction } from './ledger.js';
 
 export function advanceSimulation(database: DatabaseSync, saveId: string, weeks: number): WeeklyReport[] {
   const save = database.prepare('SELECT * FROM saves WHERE id = ?').get(saveId) as Row | undefined;
@@ -282,6 +253,7 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     salesRevenue += askingPrice;
     salesCount += 1;
     insertTransaction(database, saveId, week, gameDate, 'sale', askingPrice, collectorName, `Vendita: ${artwork.title}`, String(artwork.id));
+    recordCollectorSale(database, saveId, collectorId, collectorName, week, String(artwork.title), askingPrice, String(collector.preferred_category));
     if (headlines.length < 5) headlines.push(`${artwork.title} venduta a ${collectorName} per ${money(askingPrice)}`);
   }
 
@@ -371,6 +343,23 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     }
   }
 
+  const averageMarketChange = artworkRows.length > 0 ? changeSum / artworkRows.length : 0;
+  const incidentPenalty = incidents.length * 0.55;
+  let commercial = clamp(reputationCommercial + salesCount * 0.16 + effects.reputationBonus + eventReputation - incidentPenalty, 0, 100);
+  let collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22 + effects.reputationBonus * 0.5 + eventReputation * 0.7 - incidentPenalty, 0, 100);
+  const artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 + eventReputation * 0.6 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
+  const internationalReputation = clamp(Number(save.reputation_international) + eventPopularity * 0.5, 0, 100);
+
+  const lifeSales = simulateGalleryLife(database, saveId, previousWeek, week, gameDate, { commercial, artistic: artisticReputation });
+  if (lifeSales.salesCount > 0) {
+    cash += lifeSales.salesRevenue;
+    salesRevenue = roundMoney(salesRevenue + lifeSales.salesRevenue);
+    salesCount += lifeSales.salesCount;
+    commercial = clamp(commercial + lifeSales.salesCount * 0.16, 0, 100);
+    collectorReputation = clamp(collectorReputation + lifeSales.salesCount * 0.22, 0, 100);
+    headlines.push(`Visite e trattative: ${lifeSales.salesCount} ${lifeSales.salesCount === 1 ? 'vendita diretta' : 'vendite dirette'} per ${money(lifeSales.salesRevenue)}`);
+  }
+
   if (salesCount > 0) {
     insertNews(
       database, saveId, week, gameDate, 'Vendite',
@@ -380,12 +369,6 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     );
   }
 
-  const averageMarketChange = artworkRows.length > 0 ? changeSum / artworkRows.length : 0;
-  const incidentPenalty = incidents.length * 0.55;
-  const commercial = clamp(reputationCommercial + salesCount * 0.16 + effects.reputationBonus + eventReputation - incidentPenalty, 0, 100);
-  const collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22 + effects.reputationBonus * 0.5 + eventReputation * 0.7 - incidentPenalty, 0, 100);
-  const artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 + eventReputation * 0.6 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
-  const internationalReputation = clamp(Number(save.reputation_international) + eventPopularity * 0.5, 0, 100);
   database.prepare(`
     UPDATE saves SET week = ?, game_date = ?, cash = ?, reputation_commercial = ?,
       reputation_collectors = ?, reputation_artistic = ?, reputation_international = ?, updated_at = ? WHERE id = ?

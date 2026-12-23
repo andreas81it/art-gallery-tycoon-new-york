@@ -9,6 +9,8 @@ import { ReportModal } from './components/ReportModal';
 import { ArtworkDetailModal } from './components/ArtworkDetailModal';
 
 const DashboardPage = lazy(() => import('./components/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const AgendaPage = lazy(() => import('./components/AgendaPage').then((module) => ({ default: module.AgendaPage })));
+const PeoplePage = lazy(() => import('./components/PeoplePage').then((module) => ({ default: module.PeoplePage })));
 const MapPage = lazy(() => import('./components/MapPage').then((module) => ({ default: module.MapPage })));
 const GalleryPage = lazy(() => import('./components/GalleryPage').then((module) => ({ default: module.GalleryPage })));
 const CatalogPage = lazy(() => import('./components/CatalogPage').then((module) => ({ default: module.CatalogPage })));
@@ -134,6 +136,8 @@ export default function App() {
   function renderPage() {
     switch (page) {
       case 'dashboard': return <DashboardPage {...pageProps} />;
+      case 'agenda': return <AgendaPage {...pageProps} />;
+      case 'people': return <PeoplePage {...pageProps} />;
       case 'map': return <MapPage {...pageProps} />;
       case 'gallery': return <GalleryPage {...pageProps} />;
       case 'catalog': return <CatalogPage {...pageProps} />;

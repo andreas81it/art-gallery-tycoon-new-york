@@ -14,6 +14,7 @@ import type {
 } from '../shared/types.js';
 import type { Row } from './db.js';
 import { getOperationalEffects, getSecurityScore, scheduleFromRow } from './operations.js';
+import { getGalleryLife } from './life.js';
 
 export function mapSave(row: Row): SaveSummary {
   return {
@@ -245,6 +246,7 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
     recentTransactions,
     recentNews: newsRows.map(mapNews),
     reports: reportRows.map(mapReport).reverse(),
+    life: getGalleryLife(database, saveId, Number(saveRow.week), String(saveRow.game_date)),
     marketIndices: indexRows.map((row) => ({
       category: String(row.category),
       value: Number(row.value),
