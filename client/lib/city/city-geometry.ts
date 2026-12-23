@@ -3,6 +3,7 @@ import { createRandom } from '../../../shared/rng';
 import { projectCityPoint, type CityBuilding, type CityDestination, type CityDistrictData, type CityPoint, type CityRoad } from '../../../shared/city';
 import { GeometryBatch, rgb, variedRgb, type Rgb } from './geometry-batch';
 import { RoadNetworkManager } from './road-network';
+import { cityRoadWidth } from './road-rules';
 
 export type CityQuality = 'high' | 'medium' | 'low';
 
@@ -34,24 +35,6 @@ interface BatchSet {
   lights: GeometryBatch;
 }
 
-const ROAD_WIDTH: Record<string, number> = {
-  motorway: 19,
-  motorway_link: 13,
-  trunk: 17,
-  trunk_link: 12,
-  primary: 14,
-  primary_link: 11,
-  secondary: 11,
-  secondary_link: 9,
-  tertiary: 9,
-  tertiary_link: 8,
-  residential: 8,
-  unclassified: 8,
-  living_street: 6,
-  service: 5,
-  pedestrian: 4,
-};
-
 const AREA_COLORS: Record<string, string> = {
   water: '#4d7482',
   park: '#5f7b58',
@@ -66,7 +49,7 @@ function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 function roadWidth(road: CityRoad): number {
-  return ROAD_WIDTH[road.highway] ?? 7;
+  return cityRoadWidth(road.highway);
 }
 
 function makeBounds(data: CityDistrictData): CityRenderBounds {

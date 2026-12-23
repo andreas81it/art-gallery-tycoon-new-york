@@ -6,6 +6,9 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.API_PROXY_TARGET ?? `http://127.0.0.1:${env.AGT_PORT ?? '3001'}`;
   return {
     plugins: [react()],
+    optimizeDeps: {
+      include: ['three/examples/jsm/geometries/ConvexGeometry.js', 'three/examples/jsm/geometries/RoundedBoxGeometry.js', 'three/examples/jsm/environments/RoomEnvironment.js'],
+    },
     server: {
       host: '127.0.0.1',
       port: 5173,

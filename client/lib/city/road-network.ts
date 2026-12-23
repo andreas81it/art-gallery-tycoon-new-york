@@ -12,6 +12,9 @@ export interface CityRoadEdge {
   lanes: number;
   maxspeed: number | null;
   service: string;
+  bridge: string;
+  tunnel: string;
+  layer: number;
 }
 
 export interface CityRoadNode {
@@ -53,6 +56,9 @@ export class RoadNetworkManager {
           lanes: road.lanes,
           maxspeed: road.maxspeed,
           service: road.service,
+          bridge: road.bridge,
+          tunnel: road.tunnel,
+          layer: road.layer,
         } satisfies CityRoadEdge;
         if (road.oneway === -1) {
           this.addEdge({ ...edge, from: to, to: from });

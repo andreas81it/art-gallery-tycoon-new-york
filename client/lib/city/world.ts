@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { CityCameraMode, CityDestination, CityDistrictData, CityRenderStats } from '../../../shared/city';
+import { VEHICLE_CATALOG_BY_KEY, type CityGarage, type CityVehiclePosition, type CityVehicleTelemetry } from '../../../shared/vehicle';
 import { disposeCityGeometry, generateCityGeometry, type CityGeometryResult, type CityQuality, type CityRenderBounds } from './city-geometry';
+import { RoadNetworkManager } from './road-network';
+import type { VehicleControlInput } from './vehicle-controller';
+import { VehicleManager, type VehicleTouchControl } from './vehicle-manager';
 
 export interface CityWorldOptions {
   container: HTMLElement;
@@ -10,6 +15,9 @@ export interface CityWorldOptions {
   onStats: (stats: CityRenderStats) => void;
   onCameraChange?: (mode: CityCameraMode) => void;
   onError?: (message: string) => void;
+  onVehicleTelemetry?: (telemetry: CityVehicleTelemetry) => void;
+  onVehiclePersist?: (vehicleId: string, position: CityVehiclePosition) => void;
+  onVehicleNotice?: (message: string, tone?: 'success' | 'error') => void;
 }
 
 interface CameraTween {
@@ -22,12 +30,14 @@ interface CameraTween {
 }
 
 const CAMERA_MODES: CityCameraMode[] = ['top', 'isometric', 'free', 'cinematic'];
+const DRIVING_CAMERA_MODES: CityCameraMode[] = ['chase', 'cockpit', 'cinematic', 'top'];
 
 export class CityWorldManager {
   private readonly options: CityWorldOptions;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly skyTexture: THREE.CanvasTexture;
+  private readonly environmentTarget: THREE.WebGLRenderTarget;
   private readonly sun: THREE.DirectionalLight;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
@@ -35,6 +45,10 @@ export class CityWorldManager {
   private readonly pointer = new THREE.Vector2();
   private readonly resizeObserver: ResizeObserver;
   private readonly keys = new Set<string>();
+  private readonly pendingKeys = new Set<string>();
+  private readonly vehicles: VehicleManager;
+  private readonly driveTarget = new THREE.Vector3();
+  private audioContext: AudioContext | null = null;
   private frame = 0;
   private disposed = false;
   private data: CityDistrictData | null = null;
@@ -58,6 +72,13 @@ export class CityWorldManager {
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.shadowMap.enabled = options.quality === 'high';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.environmentTarget = pmrem.fromScene(room, 0.04);
+    this.scene.environment = this.environmentTarget.texture;
+    this.scene.environmentIntensity = options.quality === 'low' ? 0.18 : 0.28;
+    room.dispose();
+    pmrem.dispose();
     this.renderer.domElement.className = 'city-webgl-canvas';
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('aria-label', 'Esplorazione tridimensionale del quartiere di New York');
@@ -94,6 +115,13 @@ export class CityWorldManager {
     const fill = new THREE.DirectionalLight('#9eb7c8', 0.34);
     fill.position.set(300, 180, -400);
     this.scene.add(fill);
+    this.vehicles = new VehicleManager({
+      quality: options.quality,
+      onPersist: (vehicleId, position) => options.onVehiclePersist?.(vehicleId, position),
+      onTelemetry: (telemetry) => options.onVehicleTelemetry?.(telemetry),
+      onNotice: (message, tone) => options.onVehicleNotice?.(message, tone),
+    });
+    this.scene.add(this.vehicles.root);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(options.container);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
@@ -102,6 +130,7 @@ export class CityWorldManager {
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     this.resize();
     this.applyCameraPreset('isometric', true);
     this.animate(0);
@@ -117,26 +146,154 @@ export class CityWorldManager {
     this.bounds = next.bounds;
     this.selectedId = null;
     this.scene.add(next.group);
+    if (this.mode === 'chase' || this.mode === 'cockpit') this.mode = 'free';
+    this.vehicles.setDistrict(data, new RoadNetworkManager(data));
     this.updateSun();
     this.applyCameraPreset(this.mode, true);
     this.emitStats();
   }
 
+  setGarage(garage: CityGarage): void {
+    this.vehicles.setGarage(garage);
+  }
+
   setCameraMode(mode: CityCameraMode): void {
+    const driving = this.vehicles.isDriving;
+    if (!driving && (mode === 'chase' || mode === 'cockpit')) {
+      this.options.onVehicleNotice?.('Entra in un veicolo per usare questa telecamera.', 'error');
+      return;
+    }
+    if (driving && (mode === 'free' || mode === 'isometric')) mode = 'chase';
     this.mode = mode;
-    this.controls.autoRotate = mode === 'cinematic';
+    this.controls.enabled = !driving;
+    this.controls.autoRotate = !driving && mode === 'cinematic';
     this.controls.autoRotateSpeed = 0.42;
     this.controls.minPolarAngle = mode === 'top' ? 0 : mode === 'isometric' ? 0.22 : 0.04;
     this.controls.maxPolarAngle = mode === 'top' ? 0.22 : mode === 'cinematic' ? 1.3 : Math.PI / 2.04;
-    this.applyCameraPreset(mode);
+    if (driving) {
+      this.cameraTween = null;
+      this.updateDrivingCamera(0.016, performance.now());
+    } else {
+      this.applyCameraPreset(mode);
+    }
     this.options.onCameraChange?.(mode);
+  }
+
+  enterActiveVehicle(): boolean {
+    if (!this.vehicles.enter()) return false;
+    this.keys.clear();
+    this.pendingKeys.clear();
+    this.mode = 'chase';
+    this.controls.enabled = false;
+    this.cameraTween = null;
+    this.driveTarget.copy(this.controls.target);
+    this.options.onCameraChange?.(this.mode);
+    this.updateDrivingCamera(0.016, performance.now());
+    return true;
+  }
+
+  exitActiveVehicle(): boolean {
+    if (!this.vehicles.exit()) return false;
+    this.keys.clear();
+    this.pendingKeys.clear();
+    this.mode = 'free';
+    this.controls.enabled = true;
+    this.options.onCameraChange?.(this.mode);
+    this.focusVehicle();
+    return true;
+  }
+
+  toggleParked(): boolean {
+    return this.vehicles.toggleParked();
+  }
+
+  resetVehicle(): void {
+    this.vehicles.reset();
+  }
+
+  setTouchControl(control: VehicleTouchControl, pressed: boolean): void {
+    this.vehicles.setTouchControl(control, pressed);
+  }
+
+  flushVehicle(): void {
+    this.vehicles.flush();
+  }
+
+  focusVehicle(): void {
+    const position = this.vehicles.position;
+    if (!position) return;
+    const target = new THREE.Vector3(position.x, 1, position.z);
+    if (this.vehicles.isDriving) {
+      this.updateDrivingCamera(0.016, performance.now(), true);
+      return;
+    }
+    const behind = new THREE.Vector3(-Math.sin(position.heading) * 15, 10, -Math.cos(position.heading) * 15);
+    this.tweenCamera(target.clone().add(behind), target);
+  }
+
+  horn(): void {
+    this.audioContext ??= new AudioContext();
+    void this.audioContext.resume();
+    const now = this.audioContext.currentTime;
+    const gain = this.audioContext.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    gain.connect(this.audioContext.destination);
+    for (const frequency of [370, 466]) {
+      const oscillator = this.audioContext.createOscillator();
+      oscillator.type = 'square';
+      oscillator.frequency.setValueAtTime(frequency, now);
+      oscillator.connect(gain);
+      oscillator.start(now);
+      oscillator.stop(now + 0.33);
+    }
+  }
+
+  private updateDrivingCamera(delta: number, time: number, immediate = false): void {
+    const position = this.vehicles.position;
+    const vehicle = this.vehicles.activeVehicle;
+    if (!position || !vehicle) return;
+    const specs = VEHICLE_CATALOG_BY_KEY[vehicle.catalogKey];
+    const center = new THREE.Vector3(position.x, 0.7, position.z);
+    const forward = new THREE.Vector3(Math.sin(position.heading), 0, Math.cos(position.heading));
+    const desired = new THREE.Vector3();
+    const target = new THREE.Vector3();
+    if (this.mode === 'cockpit') {
+      desired.copy(center).addScaledVector(forward, 0.25);
+      desired.y = specs.height * 0.82;
+      target.copy(center).addScaledVector(forward, 36);
+      target.y = specs.height * 0.72;
+    } else if (this.mode === 'top') {
+      desired.copy(center).add(new THREE.Vector3(0, 155, 0.01));
+      target.copy(center);
+    } else if (this.mode === 'cinematic') {
+      const angle = time * 0.00016 + position.heading;
+      const radius = 10 + specs.length;
+      desired.copy(center).add(new THREE.Vector3(Math.sin(angle) * radius, 5.5, Math.cos(angle) * radius));
+      target.copy(center).add(new THREE.Vector3(0, 0.8, 0));
+    } else {
+      desired.copy(center).addScaledVector(forward, -(6.5 + specs.length * 0.65));
+      desired.y = 3.4 + specs.height * 0.72;
+      target.copy(center).addScaledVector(forward, 7);
+      target.y = 1.15;
+    }
+    if (immediate) {
+      this.camera.position.copy(desired);
+      this.driveTarget.copy(target);
+    } else {
+      const blend = 1 - Math.exp(-delta * (this.mode === 'cockpit' ? 14 : 5.5));
+      this.camera.position.lerp(desired, blend);
+      this.driveTarget.lerp(target, blend);
+    }
+    this.camera.lookAt(this.driveTarget);
   }
 
   focusDestination(destination: CityDestination | null): void {
     this.selectedId = destination?.id ?? null;
     this.updateMarkerColors();
     this.updateLabel(destination);
-    if (!destination) return;
+    if (!destination || this.vehicles.isDriving) return;
     const target = new THREE.Vector3(destination.x, 0, destination.z);
     const offset = this.cameraOffset(this.mode, true);
     this.tweenCamera(target.clone().add(offset), target);
@@ -149,6 +306,7 @@ export class CityWorldManager {
   }
 
   zoom(factor: number): void {
+    if (this.vehicles.isDriving) return;
     const offset = this.camera.position.clone().sub(this.controls.target);
     const distance = clamp(offset.length() * factor, this.controls.minDistance, this.controls.maxDistance);
     offset.setLength(distance);
@@ -157,6 +315,10 @@ export class CityWorldManager {
   }
 
   resetView(): void {
+    if (this.vehicles.isDriving) {
+      this.resetVehicle();
+      return;
+    }
     this.clearSelection();
     this.options.onSelect(null);
     this.applyCameraPreset(this.mode);
@@ -174,6 +336,8 @@ export class CityWorldManager {
     if (mode === 'top') return new THREE.Vector3(0, 470 * scale, 0.01);
     if (mode === 'isometric') return new THREE.Vector3(210 * scale, 190 * scale, 210 * scale);
     if (mode === 'free') return new THREE.Vector3(140 * scale, 105 * scale, 180 * scale);
+    if (mode === 'chase') return new THREE.Vector3(12 * scale, 7 * scale, 12 * scale);
+    if (mode === 'cockpit') return new THREE.Vector3(0, 2 * scale, 0.01);
     return new THREE.Vector3(280 * scale, 160 * scale, 280 * scale);
   }
 
@@ -183,6 +347,10 @@ export class CityWorldManager {
   }
 
   private applyCameraPreset(mode: CityCameraMode, immediate = false): void {
+    if (this.vehicles.isDriving) {
+      this.updateDrivingCamera(0.016, performance.now(), immediate);
+      return;
+    }
     const target = this.districtTarget();
     const position = target.clone().add(this.cameraOffset(mode));
     if (immediate) {
@@ -297,9 +465,30 @@ export class CityWorldManager {
     const target = event.target as HTMLElement | null;
     if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' '].includes(key)) this.pendingKeys.add(key);
+    if (event.repeat && ['c', 'e', 'r', 'p', 'h'].includes(key)) return;
+    if (this.vehicles.isDriving) {
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) {
+        this.keys.add(key);
+        if (key.startsWith('arrow') || key === ' ') event.preventDefault();
+      }
+      if (key === 'c') {
+        const next = DRIVING_CAMERA_MODES[(DRIVING_CAMERA_MODES.indexOf(this.mode) + 1) % DRIVING_CAMERA_MODES.length];
+        this.setCameraMode(next);
+      }
+      if (key === 'e') this.exitActiveVehicle();
+      if (key === 'r') this.resetVehicle();
+      if (key === 'p') this.toggleParked();
+      if (key === 'h') this.horn();
+      return;
+    }
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) {
       this.keys.add(key);
       if (key.startsWith('arrow')) event.preventDefault();
+    }
+    if (key === 'e') {
+      this.enterActiveVehicle();
+      return;
     }
     if (key === 'c') {
       const next = CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length];
@@ -310,24 +499,34 @@ export class CityWorldManager {
     if (key === '-') this.zoom(1.22);
   };
 
+  private keyActive(key: string): boolean {
+    return this.keys.has(key) || this.pendingKeys.has(key);
+  }
+
   private onKeyUp = (event: KeyboardEvent): void => {
     this.keys.delete(event.key.toLowerCase());
   };
 
+  private onBlur = (): void => {
+    this.keys.clear();
+    this.pendingKeys.clear();
+    this.vehicles.clearTouch();
+  };
+
   private moveCamera(delta: number): void {
-    if (this.keys.size === 0 || this.mode === 'cinematic') return;
+    if (this.vehicles.isDriving || this.mode === 'cinematic') return;
     const forward = this.controls.target.clone().sub(this.camera.position);
     forward.y = 0;
     if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
     forward.normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
     const movement = new THREE.Vector3();
-    if (this.keys.has('w') || this.keys.has('arrowup')) movement.add(forward);
-    if (this.keys.has('s') || this.keys.has('arrowdown')) movement.sub(forward);
-    if (this.keys.has('d') || this.keys.has('arrowright')) movement.add(right);
-    if (this.keys.has('a') || this.keys.has('arrowleft')) movement.sub(right);
+    if (this.keyActive('w') || this.keyActive('arrowup')) movement.add(forward);
+    if (this.keyActive('s') || this.keyActive('arrowdown')) movement.sub(forward);
+    if (this.keyActive('d') || this.keyActive('arrowright')) movement.add(right);
+    if (this.keyActive('a') || this.keyActive('arrowleft')) movement.sub(right);
     if (movement.lengthSq() === 0) return;
-    movement.normalize().multiplyScalar((this.keys.has('shift') ? 190 : 72) * delta);
+    movement.normalize().multiplyScalar((this.keyActive('shift') ? 190 : 72) * delta);
     this.camera.position.add(movement);
     this.controls.target.add(movement);
   }
@@ -356,17 +555,31 @@ export class CityWorldManager {
   private animate = (time: number): void => {
     if (this.disposed) return;
     this.frame = requestAnimationFrame(this.animate);
-    const delta = this.lastFrameAt ? Math.min(0.05, Math.max(0.001, (time - this.lastFrameAt) / 1000)) : 0.001;
+    const delta = this.lastFrameAt ? Math.min(0.2, Math.max(0.001, (time - this.lastFrameAt) / 1000)) : 0.001;
     this.lastFrameAt = time;
-    if (this.cameraTween) {
+    const driving = this.vehicles.isDriving;
+    if (this.cameraTween && !driving) {
       const progress = clamp((time - this.cameraTween.startedAt) / this.cameraTween.duration, 0, 1);
       const eased = 1 - (1 - progress) ** 3;
       this.camera.position.lerpVectors(this.cameraTween.fromPosition, this.cameraTween.toPosition, eased);
       this.controls.target.lerpVectors(this.cameraTween.fromTarget, this.cameraTween.toTarget, eased);
       if (progress >= 1) this.cameraTween = null;
     }
-    this.moveCamera(delta);
-    this.controls.update();
+    const input: VehicleControlInput = {
+      accelerator: this.keyActive('w') || this.keyActive('arrowup') ? 1 : 0,
+      brake: 0,
+      reverse: this.keyActive('s') || this.keyActive('arrowdown') ? 1 : 0,
+      steering: (this.keyActive('d') || this.keyActive('arrowright') ? 1 : 0) - (this.keyActive('a') || this.keyActive('arrowleft') ? 1 : 0),
+      handbrake: this.keyActive(' '),
+    };
+    this.vehicles.update(delta, input, time);
+    if (driving) {
+      this.updateDrivingCamera(delta, time);
+    } else {
+      this.moveCamera(delta);
+      this.controls.update();
+    }
+    this.pendingKeys.clear();
     this.renderer.render(this.scene, this.camera);
     if (time - this.lastStatsAt > 1200) {
       this.lastStatsAt = time;
@@ -380,15 +593,20 @@ export class CityWorldManager {
     this.resizeObserver.disconnect();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.controls.dispose();
+    this.vehicles.dispose();
+    if (this.audioContext) void this.audioContext.close();
     if (this.geometry) disposeCityGeometry(this.geometry.group);
     this.clearLabel();
     this.scene.clear();
     this.scene.background = null;
+    this.scene.environment = null;
+    this.environmentTarget.dispose();
     this.skyTexture.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

@@ -16,6 +16,7 @@ import type { Row } from './db.js';
 import { getOperationalEffects, getSecurityScore, scheduleFromRow } from './operations.js';
 import { getGalleryLife } from './life.js';
 import { EMERGING_PRODUCTION_WEEKS, ESTABLISHED_PRODUCTION_WEEKS } from './production.js';
+import { getGarage } from './garage.js';
 
 export function mapSave(row: Row): SaveSummary {
   const settings = JSON.parse(String(row.settings)) as Partial<SaveSummary['settings']>;
@@ -217,6 +218,7 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
     effects.monthlySalaries + effects.monthlyInstallations,
   );
   const inventoryValue = Number(inventory.value);
+  const vehicleValue = getGarage(database, saveId).vehicles.reduce((total, vehicle) => total + vehicle.residualValue, 0);
   const cash = Number(saveRow.cash);
 
   const transactionRows = database.prepare(`
@@ -242,8 +244,9 @@ export function getDashboard(database: DatabaseSync, saveId: string): DashboardD
       inventoryValue,
       artworkCount: Number(inventory.count),
       realEstateValue,
+      vehicleValue,
       debt: Math.max(0, -cash),
-      netWorth: cash + inventoryValue + realEstateValue,
+      netWorth: cash + inventoryValue + realEstateValue + vehicleValue,
       weeklyCashFlow: reportRows.length > 0 ? Number(reportRows[0].ending_cash) - Number(reportRows[0].starting_cash) : 0,
       monthlyObligations,
       staffCount: Number(operations.staff_count),
