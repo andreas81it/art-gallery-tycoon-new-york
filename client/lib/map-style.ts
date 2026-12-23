@@ -10,13 +10,6 @@ export const nycMapStyle: StyleSpecification = {
       data: '/data/nyc-osm-base.geojson',
       attribution: '© OpenStreetMap contributors',
     },
-    osm: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: '© OpenStreetMap contributors',
-    },
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': '#e7e4dc' } },
@@ -75,6 +68,5 @@ export const nycMapStyle: StyleSpecification = {
         'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.2, 13, 3.2, 16, 5.5],
       },
     },
-    { id: 'osm', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 },
   ],
 };
