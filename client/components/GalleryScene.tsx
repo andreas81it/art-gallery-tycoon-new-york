@@ -107,7 +107,14 @@ function addInstallation(roomGroup: THREE.Group, installation: GalleryInstallati
   };
   const options: THREE.MeshStandardMaterialParameters = installation.active ? {} : { transparent: true, opacity: 0.38 };
   const color = colors[installation.kind];
-  if (installation.kind === 'area') {
+  if (installation.key === 'filodiffusione') {
+    const speakerWidth = installation.width * 0.3;
+    for (const side of [-1, 1]) {
+      addBox(roomGroup, speakerWidth, installation.height * 0.82, installation.depth, '#262d2f', installation.x + side * installation.width * 0.34, installation.height * 0.41, installation.z, { ...options, metalness: 0.35, roughness: 0.45 });
+      addCylinder(roomGroup, speakerWidth * 0.28, 0.035, installation.active ? '#b79a67' : '#666666', installation.x + side * installation.width * 0.34, installation.height * 0.55, installation.z + installation.depth * 0.55);
+    }
+    addBox(roomGroup, installation.width * 0.28, 0.16, installation.depth * 0.8, '#4a5152', installation.x, 0.18, installation.z, { ...options, emissive: installation.active ? '#6d5a2d' : '#000000', emissiveIntensity: 0.5 });
+  } else if (installation.kind === 'area') {
     addBox(roomGroup, installation.width, 0.18, installation.depth, '#b7a58a', installation.x, 0.09, installation.z, options);
     addBox(roomGroup, installation.width * 0.72, 0.82, installation.depth * 0.42, color, installation.x, 0.53, installation.z, options);
     addCylinder(roomGroup, Math.min(0.38, installation.depth * 0.18), 0.72, '#d0c3ac', installation.x - installation.width * 0.28, 0.36, installation.z + installation.depth * 0.28);

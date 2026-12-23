@@ -198,7 +198,7 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
     const installationColors: Record<string, string> = {
       cafe: '#6b4a2f', 'vip-lounge': '#5f3f8a', alarm: '#8a8f98', cctv: '#6b7280', 'fire-protection': '#a03f3f',
       climate: '#3f7f8a', 'uv-filter': '#7a8a3f', 'restoration-lab': '#3f8a5f', 'special-lights': '#c9a227',
-      'media-screens': '#262b27', archive: '#8a6d3f', 'event-space': '#b79a67',
+      'media-screens': '#262b27', filodiffusione: '#9b7b45', archive: '#8a6d3f', 'event-space': '#b79a67',
     };
     for (const installation of simulation.installations ?? []) {
       const room = roomById.get(installation.roomId);

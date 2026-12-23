@@ -703,6 +703,34 @@ describe('game API', () => {
     expect(recovered.data.dashboard.metrics.stolenArtworks).toBe(0);
   });
 
+  it('persists soundtrack preferences and gates gallery music behind filodiffusione', async () => {
+    const save = await newSave('gallery-audio');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const blocked = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/music`, 'PATCH', { genre: 'techno', enabled: true });
+    expect(blocked.status).toBe(409);
+    const installed = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'filodiffusione', floorLevel: 1 });
+    expect(installed.status).toBe(200);
+    expect(installed.data.installations.installed[0].floorLevel).toBe(1);
+    const music = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/music`, 'PATCH', { genre: 'techno', enabled: true });
+    expect(music.status).toBe(200);
+    expect(music.data.playerProperty.musicGenre).toBe('techno');
+    expect(music.data.playerProperty.musicEnabled).toBe(true);
+    const reopened = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(reopened.data.playerProperty.musicGenre).toBe('techno');
+    expect(reopened.data.playerProperty.musicEnabled).toBe(true);
+    const settings = await request<DashboardData>(`/api/saves/${save.id}/settings`, 'PATCH', { soundtrackEnabled: true, soundtrackVolume: 0.55 });
+    expect(settings.data.save.settings).toMatchObject({ quality: 'high', soundtrackEnabled: true, soundtrackVolume: 0.55 });
+    const installationId = installed.data.installations.installed[0].id;
+    const disabled = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations/${installationId}`, 'PATCH', { active: false });
+    expect(disabled.status).toBe(200);
+    const afterDisable = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(afterDisable.data.playerProperty.musicEnabled).toBe(false);
+    const invalid = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/music`, 'PATCH', { genre: 'rock', enabled: false });
+    expect(invalid.status).toBe(400);
+  });
+
   it('persists settings, exports a complete backup and deletes a save', async () => {
     const save = await newSave('backup-settings');
     const settings = await request<DashboardData>(`/api/saves/${save.id}/settings`, 'PATCH', { quality: 'low' });

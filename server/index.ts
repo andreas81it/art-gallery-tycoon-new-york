@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import type { AppointmentKind, AppointmentSlot, AppointmentStatus, EventConfiguration, EventQuote, Exhibition, ExhibitionInput, NewGameInput, Paginated, StudioProfile, StudioVisitResult } from '../shared/types.js';
+import type { AppointmentKind, AppointmentSlot, AppointmentStatus, EventConfiguration, EventQuote, Exhibition, ExhibitionInput, MusicGenre, NewGameInput, Paginated, StudioProfile, StudioVisitResult } from '../shared/types.js';
+import { MUSIC_GENRES } from '../shared/types.js';
 import { createRandom, roundMoney } from '../shared/rng.js';
 import { createDatabase, localId, type Row } from './db.js';
 import { createGame } from './seed.js';
@@ -231,9 +232,20 @@ export function createApp(database: DatabaseSync) {
 
   app.patch('/api/saves/:saveId/settings', (request, response) => {
     const save = requireSave(database, request.params.saveId);
-    const quality = String(request.body?.quality ?? '');
+    const current = JSON.parse(String(save.settings)) as Record<string, unknown>;
+    const quality = String(request.body?.quality ?? current.quality ?? 'high');
     if (!['high', 'medium', 'low'].includes(quality)) throw new ApiError(400, 'Qualità grafica non valida');
-    const settings = { ...JSON.parse(String(save.settings)), quality };
+    if (request.body?.soundtrackEnabled !== undefined && typeof request.body.soundtrackEnabled !== 'boolean') {
+      throw new ApiError(400, 'Stato della colonna sonora non valido');
+    }
+    const soundtrackEnabled = request.body?.soundtrackEnabled === undefined
+      ? Boolean(current.soundtrackEnabled ?? false)
+      : request.body.soundtrackEnabled as boolean;
+    const soundtrackVolume = Number(request.body?.soundtrackVolume ?? current.soundtrackVolume ?? 0.35);
+    if (!Number.isFinite(soundtrackVolume) || soundtrackVolume < 0 || soundtrackVolume > 1) {
+      throw new ApiError(400, 'Il volume deve essere compreso tra 0 e 1');
+    }
+    const settings = { ...current, quality, soundtrackEnabled, soundtrackVolume: Math.round(soundtrackVolume * 100) / 100 };
     database.prepare('UPDATE saves SET settings = ?, updated_at = ? WHERE id = ?').run(
       JSON.stringify(settings), new Date().toISOString(), request.params.saveId,
     );
@@ -387,6 +399,31 @@ export function createApp(database: DatabaseSync) {
         WHERE id = ? AND save_id = ?
       `).run(openDays.sort().join(','), openTime, closeTime, roundMoney(ticketPrice), playerPropertyId, saveId);
       if (result.changes === 0) throw new ApiError(404, 'Sede non trovata');
+    });
+    response.json(getGalleryPlan(database, saveId, playerPropertyId));
+  });
+
+  app.patch('/api/saves/:saveId/properties/:playerPropertyId/music', (request, response) => {
+    const saveId = request.params.saveId;
+    const playerPropertyId = request.params.playerPropertyId;
+    const genre = String(request.body?.genre ?? '') as MusicGenre;
+    const enabled = request.body?.enabled;
+    if (!MUSIC_GENRES.includes(genre)) throw new ApiError(400, 'Genere musicale non valido');
+    if (typeof enabled !== 'boolean') throw new ApiError(400, 'Stato della musica non valido');
+    transaction(database, () => {
+      requireSave(database, saveId);
+      const property = database.prepare('SELECT id FROM player_properties WHERE id = ? AND save_id = ?').get(playerPropertyId, saveId);
+      if (!property) throw new ApiError(404, 'Sede non trovata');
+      if (enabled) {
+        const system = database.prepare(`
+          SELECT id FROM gallery_installations
+          WHERE save_id = ? AND player_property_id = ? AND catalog_key = 'filodiffusione'
+            AND active = 1 AND room_id IS NOT NULL
+        `).get(saveId, playerPropertyId);
+        if (!system) throw new ApiError(409, 'Installa e attiva la filodiffusione in questa sede per diffondere la musica');
+      }
+      database.prepare('UPDATE player_properties SET music_genre = ?, music_enabled = ? WHERE id = ? AND save_id = ?')
+        .run(genre, Number(enabled), playerPropertyId, saveId);
     });
     response.json(getGalleryPlan(database, saveId, playerPropertyId));
   });
@@ -805,6 +842,10 @@ export function createApp(database: DatabaseSync) {
       if (!installation) throw new ApiError(404, 'Installazione non trovata');
       if (request.body?.active !== undefined) {
         database.prepare('UPDATE gallery_installations SET active = ? WHERE id = ? AND save_id = ?').run(Number(request.body.active ? 1 : 0), installationId, saveId);
+        if (!request.body.active && installation.catalog_key === 'filodiffusione') {
+          database.prepare('UPDATE player_properties SET music_enabled = 0 WHERE id = ? AND save_id = ?')
+            .run(installation.player_property_id, saveId);
+        }
       }
       if (request.body?.floorLevel !== undefined) {
         const floorLevel = Number(request.body.floorLevel);

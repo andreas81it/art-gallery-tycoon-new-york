@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   BarChart3, Box, CalendarClock, CalendarDays, ChevronRight, GalleryHorizontalEnd, Gavel, LayoutDashboard,
-  LogOut, Map, Menu, Newspaper, Pause, Play, Presentation, Settings, Store, Users, UsersRound, WalletCards, X,
+  LogOut, Map, Menu, Newspaper, Pause, Play, Presentation, Settings, Store, Users, UsersRound, Volume2, VolumeX, WalletCards, X,
 } from 'lucide-react';
 import type { DashboardData, PageName } from '../../shared/types';
 import { cx, formatDate, formatMoney } from '../lib/format';
+import { api } from '../lib/api';
+import { audioEngine } from '../lib/audio';
 
 const NAVIGATION: { id: PageName; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -41,17 +43,20 @@ const TITLES: Record<PageName, { eyebrow: string; title: string }> = {
   settings: { eyebrow: 'Preferenze', title: 'Impostazioni della partita' },
 };
 
-export function Shell({ dashboard, page, onNavigate, onExit, onSimulate, simulating, children }: {
+export function Shell({ dashboard, page, onNavigate, onExit, onSimulate, onDashboard, notify, simulating, children }: {
   dashboard: DashboardData;
   page: PageName;
   onNavigate: (page: PageName) => void;
   onExit: () => void;
   onSimulate: (weeks: number) => Promise<boolean>;
+  onDashboard: (dashboard: DashboardData) => void;
+  notify: (message: string, tone?: 'success' | 'error') => void;
   simulating: boolean;
   children: ReactNode;
 }) {
   const [auto, setAuto] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [audioBusy, setAudioBusy] = useState(false);
   const title = TITLES[page];
 
   useEffect(() => {
@@ -66,6 +71,24 @@ export function Shell({ dashboard, page, onNavigate, onExit, onSimulate, simulat
   async function advance(weeks: number) {
     setAuto(false);
     await onSimulate(weeks);
+  }
+
+  async function toggleSoundtrack() {
+    const enabled = !dashboard.save.settings.soundtrackEnabled;
+    const volume = dashboard.save.settings.soundtrackVolume;
+    setAudioBusy(true);
+    try {
+      if (enabled) await audioEngine.setSoundtrack(true, volume);
+      const updated = await api.updateSettings(dashboard.save.id, { soundtrackEnabled: enabled });
+      onDashboard(updated);
+      audioEngine.configureSoundtrack(enabled, volume);
+      notify(enabled ? 'Colonna sonora attivata.' : 'Colonna sonora disattivata.');
+    } catch (reason) {
+      audioEngine.configureSoundtrack(!enabled, volume);
+      notify(reason instanceof Error ? reason.message : 'Impostazione audio non riuscita', 'error');
+    } finally {
+      setAudioBusy(false);
+    }
   }
 
   return (
@@ -87,7 +110,10 @@ export function Shell({ dashboard, page, onNavigate, onExit, onSimulate, simulat
       <div className="main-shell">
         <header className="topbar">
           <div className="topbar-title"><button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button><div><span className="eyebrow">{title.eyebrow}</span><h1>{title.title}</h1></div></div>
-          <div className="topbar-status"><div><span>SETTIMANA</span><strong>{dashboard.save.week}</strong></div><div><span>DATA</span><strong>{formatDate(dashboard.save.gameDate)}</strong></div><div><span>LIQUIDITÀ</span><strong className={dashboard.metrics.cash < 0 ? 'negative' : ''}>{formatMoney(dashboard.metrics.cash)}</strong></div></div>
+          <div className="topbar-actions">
+            <button className={cx('soundtrack-toggle', dashboard.save.settings.soundtrackEnabled && 'active')} aria-label={dashboard.save.settings.soundtrackEnabled ? 'Disattiva colonna sonora' : 'Attiva colonna sonora'} aria-pressed={dashboard.save.settings.soundtrackEnabled} disabled={audioBusy} onClick={() => void toggleSoundtrack()}>{dashboard.save.settings.soundtrackEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}<span>{dashboard.save.settings.soundtrackEnabled ? 'Audio attivo' : 'Colonna sonora'}</span></button>
+            <div className="topbar-status"><div><span>SETTIMANA</span><strong>{dashboard.save.week}</strong></div><div><span>DATA</span><strong>{formatDate(dashboard.save.gameDate)}</strong></div><div><span>LIQUIDITÀ</span><strong className={dashboard.metrics.cash < 0 ? 'negative' : ''}>{formatMoney(dashboard.metrics.cash)}</strong></div></div>
+          </div>
         </header>
         <div className="time-bar">
           <div><span className={cx('status-dot', auto && 'pulsing')} /><strong>{auto ? 'Simulazione automatica in corso' : simulating ? 'Aggiornamento del mondo…' : 'Mondo in pausa'}</strong><span>Le azioni vengono salvate subito</span></div>

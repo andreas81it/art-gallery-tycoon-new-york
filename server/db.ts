@@ -80,7 +80,9 @@ export function initializeSchema(database: DatabaseSync): void {
       open_days TEXT NOT NULL DEFAULT '1,2,3,4,5',
       open_time TEXT NOT NULL DEFAULT '10:00',
       close_time TEXT NOT NULL DEFAULT '18:00',
-      ticket_price REAL NOT NULL DEFAULT 0
+      ticket_price REAL NOT NULL DEFAULT 0,
+      music_genre TEXT NOT NULL DEFAULT 'classical',
+      music_enabled INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS gallery_floors (
@@ -390,6 +392,8 @@ export function initializeSchema(database: DatabaseSync): void {
     ['open_time', "TEXT NOT NULL DEFAULT '10:00'"],
     ['close_time', "TEXT NOT NULL DEFAULT '18:00'"],
     ['ticket_price', 'REAL NOT NULL DEFAULT 0'],
+    ['music_genre', "TEXT NOT NULL DEFAULT 'classical'"],
+    ['music_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ];
   playerPropertyColumns.forEach(([name, definition]) => ensureColumn(database, 'player_properties', name, definition));
   const installationColumns: [string, string][] = [
