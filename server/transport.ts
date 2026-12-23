@@ -1,6 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { CITY_DESTINATION_LABELS, CITY_DISTRICT_IDS, type CityDestination, type CityDestinationKind, type CityDistrictId } from '../shared/city.js';
+import {
+  CITY_APPOINTMENT_KINDS,
+  CITY_DESTINATION_LABELS,
+  CITY_DISTRICT_IDS,
+  CITY_EXPERIENCE_TYPES,
+  CITY_INTERIOR_TYPES,
+  type CityAppointmentKind,
+  type CityDestination,
+  type CityDestinationExperience,
+  type CityDestinationKind,
+  type CityDistrictId,
+  type CityExperienceType,
+  type CityInteriorType,
+} from '../shared/city.js';
 import {
   isTransportMode,
   quoteTransport,
@@ -67,6 +80,28 @@ function text(value: unknown, label: string, maximum: number, minimum = 0): stri
   return result;
 }
 
+function parseDestinationExperience(value: unknown, label: string): CityDestinationExperience | undefined {
+  if (value === undefined || value === null) return undefined;
+  const input = record(value, `${label}: esperienza`);
+  const type = text(input.type, `${label}: tipo esperienza`, 60, 1) as CityExperienceType;
+  if (!(CITY_EXPERIENCE_TYPES as readonly string[]).includes(type)) throw new TransportError(400, `${label}: tipo esperienza non valido`);
+  const interiorValue = input.interior;
+  const interior = interiorValue === null ? null : text(interiorValue, `${label}: interno`, 60, 1) as CityInteriorType;
+  if (interior !== null && !(CITY_INTERIOR_TYPES as readonly string[]).includes(interior)) throw new TransportError(400, `${label}: interno non valido`);
+  const appointmentKind = input.appointmentKind === undefined || input.appointmentKind === null
+    ? undefined
+    : text(input.appointmentKind, `${label}: appuntamento`, 60, 1) as CityAppointmentKind;
+  if (appointmentKind && !(CITY_APPOINTMENT_KINDS as readonly string[]).includes(appointmentKind)) throw new TransportError(400, `${label}: tipologia di appuntamento non valida`);
+  return {
+    type,
+    interior,
+    entryLabel: text(input.entryLabel, `${label}: azione di ingresso`, 120, 1),
+    appointmentKind,
+    npcKey: input.npcKey === undefined || input.npcKey === null ? undefined : text(input.npcKey, `${label}: personaggio`, 180, 1),
+    playerPropertyId: input.playerPropertyId === undefined || input.playerPropertyId === null ? undefined : text(input.playerPropertyId, `${label}: sede`, 180, 1),
+  };
+}
+
 export function parseTransportDestination(value: unknown, label = 'Destinazione'): CityDestination {
   const input = record(value, label);
   const id = text(input.id, `${label}: identificativo`, 180, 1);
@@ -89,6 +124,7 @@ export function parseTransportDestination(value: unknown, label = 'Destinazione'
     simulated: Boolean(input.simulated),
     entityId: input.entityId === undefined || input.entityId === null ? undefined : text(input.entityId, `${label}: entità`, 180, 1),
     status: input.status === undefined || input.status === null ? undefined : text(input.status, `${label}: stato`, 60),
+    experience: parseDestinationExperience(input.experience, label),
   };
 }
 
@@ -179,6 +215,12 @@ function getTrip(database: DatabaseSync, saveId: string, tripId: string): CityTr
 export function getActiveTransport(database: DatabaseSync, saveId: string): CityTransportTrip | null {
   ensureTransportSchema(database);
   const row = database.prepare("SELECT * FROM city_transports WHERE save_id = ? AND status IN ('waiting','in_progress') ORDER BY updated_at DESC LIMIT 1").get(saveId) as Row | undefined;
+  return row ? mapTrip(row) : null;
+}
+
+export function getLastArrival(database: DatabaseSync, saveId: string): CityTransportTrip | null {
+  ensureTransportSchema(database);
+  const row = database.prepare("SELECT * FROM city_transports WHERE save_id = ? AND status = 'completed' ORDER BY updated_at DESC LIMIT 1").get(saveId) as Row | undefined;
   return row ? mapTrip(row) : null;
 }
 

@@ -1,0 +1,116 @@
+.city-entry-action { margin: 0 16px 14px; }
+.city-entry-action .button { width: 100%; }
+.city-entry-action p { margin: 7px 0 0; color: var(--muted); font-size: 8px; line-height: 1.5; }
+.city-nearby-destination { position: absolute; z-index: 7; top: 62px; left: 50%; display: flex; align-items: center; gap: 9px; width: max-content; max-width: calc(100% - 120px); border: 1px solid #c7ae73; padding: 9px 12px; background: rgb(25 28 24 / 92%); color: #f4edde; box-shadow: 0 5px 20px rgb(0 0 0 / 24%); text-align: left; transform: translateX(-50%); backdrop-filter: blur(7px); }
+.city-nearby-destination > span { display: flex; flex-direction: column; color: #c8b98f; font-size: 8px; }
+.city-nearby-destination strong { max-width: 230px; overflow: hidden; color: #fffaf0; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.city-nearby-destination b { color: #e2c77e; font-size: 9px; font-weight: 600; }
+.city-destination-marker.kind-studio .city-destination-dot, .city-destination-marker.kind-collector .city-destination-dot { background: #8a6d9a; }
+.city-destination-marker.kind-auction .city-destination-dot, .city-destination-marker.kind-event .city-destination-dot { background: #a55f4f; }
+.city-destination-marker.kind-restoration .city-destination-dot, .city-destination-marker.kind-meeting .city-destination-dot { background: #4f7d6a; }
+.city-destination-kind.kind-studio, .city-inspector-kind.kind-studio, .city-destination-kind.kind-collector, .city-inspector-kind.kind-collector { background: #e9e0ec; color: #6c5578; }
+.city-destination-kind.kind-auction, .city-inspector-kind.kind-auction, .city-destination-kind.kind-event, .city-inspector-kind.kind-event { background: #efe0da; color: #82574b; }
+.city-destination-kind.kind-restoration, .city-inspector-kind.kind-restoration, .city-destination-kind.kind-meeting, .city-inspector-kind.kind-meeting { background: #dfe9e2; color: #456553; }
+.city-destination-experience, .city-owned-gallery-experience { display: flex; flex-direction: column; gap: 14px; }
+.city-arrival-unlocked, .city-arrival-preview { display: flex; align-items: flex-start; gap: 10px; border: 1px solid; padding: 12px 14px; }
+.city-arrival-unlocked { border-color: #b8c9b5; background: #e7eee4; color: var(--green); }
+.city-arrival-preview { border-color: #d8c9aa; background: #f3ecdf; color: #806c48; }
+.city-arrival-unlocked svg, .city-arrival-preview svg { flex: 0 0 auto; margin-top: 1px; }
+.city-arrival-unlocked strong, .city-arrival-preview strong { font-size: 11px; }
+.city-arrival-unlocked p, .city-arrival-preview p { margin: 4px 0 0; color: var(--muted); font-size: 9px; line-height: 1.55; }
+.city-interior-scene { min-width: 0; }
+.city-interior-scene .gallery-scene, .city-owned-gallery-experience .gallery-scene { height: 540px; min-height: 440px; }
+.city-interior-disclaimer { margin: 7px 0 0; color: var(--muted); font-size: 9px; line-height: 1.55; }
+.city-experience-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; border: 1px solid var(--stone); padding: 15px; background: #f5f2ea; }
+.city-experience-summary h3, .city-collector-profile h3, .city-auction-lot h3, .city-generic-destination-copy h3 { margin: 5px 0; font-size: 18px; }
+.city-experience-summary p, .city-collector-profile p, .city-auction-lot p, .city-generic-destination-copy p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.city-experience-stat { display: grid; grid-template-columns: auto auto; align-items: center; gap: 2px 7px; min-width: 110px; color: var(--gold-dark); }
+.city-experience-stat strong { color: var(--ink); font-family: 'Italiana', Georgia, serif; font-size: 25px; font-weight: 400; }
+.city-experience-stat span { grid-column: 1 / -1; color: var(--muted); font-size: 8px; }
+.city-action-note { margin: -5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.55; }
+.city-portfolio-section { border: 1px solid var(--stone); padding: 15px; }
+.city-portfolio-section > header, .city-experience-appointment > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.city-portfolio-section h4, .city-experience-appointment h4 { margin: 4px 0 0; font-size: 14px; }
+.city-portfolio-section > header > span { color: var(--muted); font-size: 11px; }
+.city-portfolio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+.city-portfolio-card { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: center; border: 1px solid var(--stone); padding: 10px; background: #fffdf8; }
+.city-portfolio-card > img { width: 74px; height: 74px; object-fit: cover; }
+.city-portfolio-card > div { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.city-portfolio-card strong { font-size: 11px; }
+.city-portfolio-card small { color: var(--muted); font-size: 8px; line-height: 1.4; }
+.city-portfolio-card span { color: var(--gold-dark); font-size: 10px; font-weight: 700; }
+.city-portfolio-card .button { grid-column: 1 / -1; }
+.city-collector-profile { display: flex; align-items: center; gap: 13px; border: 1px solid var(--stone); padding: 15px; background: #f5f2ea; }
+.city-collector-profile > div { min-width: 0; flex: 1; }
+.city-collector-profile > svg { color: var(--gold-dark); }
+.city-collector-meters { padding: 12px 15px; border: 1px solid var(--stone); border-top: 0; }
+.city-collector-memory { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; border: 1px solid var(--stone); background: var(--stone); }
+.city-collector-memory > span { padding: 10px; background: #f5f2ea; color: var(--muted); font-size: 9px; text-align: center; }
+.city-collector-memory strong { color: var(--ink); }
+.city-collector-opinion { margin: 0; border-left: 2px solid #b79a67; padding: 8px 12px; color: #5f645b; font-family: Georgia, serif; font-size: 12px; font-style: italic; line-height: 1.55; }
+.city-collector-notes { margin: 0; padding: 10px 10px 10px 28px; background: #f5f2ea; color: var(--muted); font-size: 9px; line-height: 1.6; }
+.city-collector-conversation { margin-top: 4px; }
+.city-auction-lot { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 15px; align-items: center; border: 1px solid var(--stone); padding: 14px; background: #f5f2ea; }
+.city-auction-lot > img { width: 120px; height: 105px; object-fit: cover; }
+.city-auction-lot > div > span { color: var(--muted); font-size: 9px; }
+.city-auction-current { display: flex; min-width: 170px; flex-direction: column; gap: 5px; border-left: 1px solid var(--stone); padding-left: 15px; }
+.city-auction-current strong { font-family: 'Italiana', Georgia, serif; font-size: 23px; font-weight: 400; }
+.city-auction-current small { color: var(--muted); font-size: 9px; }
+.city-auction-deadline { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 9px; }
+.city-bid-form { display: flex; align-items: flex-end; gap: 12px; border: 1px solid var(--stone); padding: 14px; }
+.city-bid-form > label { flex: 1; color: var(--muted); font-size: 9px; }
+.city-bid-form .input-prefix { margin-top: 6px; }
+.city-bid-form input { width: 100%; }
+.city-restoration-list { display: flex; flex-direction: column; gap: 8px; }
+.city-restoration-list > article { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; border: 1px solid var(--stone); padding: 12px; background: #f8f5ed; }
+.city-restoration-list article > div:first-child { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.city-restoration-list strong { font-size: 11px; }
+.city-restoration-list small, .city-restoration-list article > span { color: var(--muted); font-size: 9px; }
+.city-restore-confirm { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--stone); padding-top: 10px; }
+.city-restore-confirm p { flex: 1; margin: 0; color: var(--muted); font-size: 9px; }
+.city-experience-inline-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.city-experience-appointment { border-top: 1px solid var(--stone); padding-top: 14px; }
+.city-experience-appointment > header { margin-bottom: 10px; }
+.city-experience-appointment > header svg { color: var(--gold-dark); }
+.city-appointment-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.city-appointment-form label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 9px; }
+.city-appointment-form input, .city-appointment-form select { width: 100%; min-height: 36px; border: 1px solid var(--stone); padding: 7px; background: #fffdf8; color: var(--ink); }
+.city-appointment-form > div { grid-column: 1 / -1; display: flex; gap: 8px; }
+.city-appointment-created { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; background: #e7eee4; color: var(--green); font-size: 10px; }
+.city-appointment-created .text-button { margin-left: auto; }
+.city-generic-destination-copy { display: flex; align-items: flex-start; gap: 12px; border: 1px solid var(--stone); padding: 15px; background: #f5f2ea; }
+.city-generic-destination-copy > svg { flex: 0 0 auto; color: var(--gold-dark); }
+.city-generic-limit { display: flex; align-items: flex-start; gap: 9px; border-left: 2px solid #b79a67; padding: 10px 12px; background: #f3ecdf; color: #806c48; }
+.city-generic-limit svg { flex: 0 0 auto; }
+.city-generic-limit p { margin: 0; font-size: 9px; line-height: 1.6; }
+.city-owned-gallery-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; border: 1px solid var(--stone); background: var(--stone); }
+.city-owned-gallery-metrics span { padding: 11px; background: #f5f2ea; color: var(--muted); font-size: 9px; text-align: center; }
+.city-owned-gallery-metrics strong { display: block; color: var(--ink); font-family: 'Italiana', Georgia, serif; font-size: 22px; font-weight: 400; }
+
+@media (max-width: 800px) {
+  .city-interior-scene .gallery-scene, .city-owned-gallery-experience .gallery-scene { height: 480px; min-height: 400px; }
+  .city-experience-summary { grid-template-columns: 1fr 1fr; }
+  .city-experience-summary > div:first-child { grid-column: 1 / -1; }
+  .city-auction-lot { grid-template-columns: 90px minmax(0, 1fr); }
+  .city-auction-lot > img { width: 90px; height: 90px; }
+  .city-auction-current { grid-column: 1 / -1; border-top: 1px solid var(--stone); border-left: 0; padding: 10px 0 0; }
+  .city-restoration-list > article { grid-template-columns: minmax(0, 1fr) auto; }
+  .city-restoration-list > article > .button { grid-column: 1 / -1; }
+  .city-nearby-destination { max-width: calc(100% - 30px); }
+  .city-nearby-destination b { display: none; }
+}
+
+@media (max-width: 560px) {
+  .city-interior-scene .gallery-scene, .city-owned-gallery-experience .gallery-scene { height: 430px; min-height: 360px; }
+  .city-portfolio-grid { grid-template-columns: 1fr; }
+  .city-collector-profile > svg { display: none; }
+  .city-collector-memory { grid-template-columns: 1fr; }
+  .city-bid-form { align-items: stretch; flex-direction: column; }
+  .city-restoration-list > article { grid-template-columns: 1fr; }
+  .city-restoration-list > article > span { font-weight: 700; }
+  .city-appointment-form { grid-template-columns: 1fr; }
+  .city-appointment-form > div { grid-column: auto; flex-direction: column; }
+  .city-owned-gallery-metrics { grid-template-columns: 1fr 1fr; }
+  .city-nearby-destination { top: 92px; width: calc(100% - 24px); }
+  .city-nearby-destination strong { max-width: 210px; }
+}

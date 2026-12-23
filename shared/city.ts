@@ -104,7 +104,25 @@ export interface CityIndex {
   districts: CityDistrictSummary[];
 }
 
-export type CityDestinationKind = 'property' | 'gallery' | 'museum' | 'theatre' | 'arts_centre' | 'artwork' | 'attraction' | 'shop' | 'other';
+export type CityDestinationKind = 'property' | 'gallery' | 'museum' | 'theatre' | 'arts_centre' | 'artwork' | 'attraction' | 'shop' | 'studio' | 'collector' | 'auction' | 'event' | 'restoration' | 'meeting' | 'other';
+
+export const CITY_APPOINTMENT_KINDS = ['artist_meeting', 'collector_visit', 'private_viewing', 'meeting', 'negotiation', 'studio_visit', 'gallery_visit', 'auction', 'fair', 'vernissage', 'critic_meeting', 'museum_visit'] as const;
+export type CityAppointmentKind = typeof CITY_APPOINTMENT_KINDS[number];
+
+export const CITY_EXPERIENCE_TYPES = ['owned_gallery', 'artist_studio', 'collector', 'auction', 'event', 'museum', 'gallery', 'venue', 'restoration', 'meeting'] as const;
+export type CityExperienceType = typeof CITY_EXPERIENCE_TYPES[number];
+
+export const CITY_INTERIOR_TYPES = ['gallery', 'studio', 'collector', 'auction', 'event', 'museum', 'restoration', 'meeting'] as const;
+export type CityInteriorType = typeof CITY_INTERIOR_TYPES[number];
+
+export interface CityDestinationExperience {
+  type: CityExperienceType;
+  interior: CityInteriorType | null;
+  entryLabel: string;
+  appointmentKind?: CityAppointmentKind;
+  npcKey?: string;
+  playerPropertyId?: string;
+}
 
 export interface CityDestination {
   id: string;
@@ -121,6 +139,7 @@ export interface CityDestination {
   simulated: boolean;
   entityId?: string;
   status?: string;
+  experience?: CityDestinationExperience;
 }
 
 export type CityCameraMode = 'top' | 'isometric' | 'free' | 'cinematic' | 'chase' | 'cockpit';
@@ -169,5 +188,11 @@ export const CITY_DESTINATION_LABELS: Record<CityDestinationKind, string> = {
   artwork: 'Opera pubblica',
   attraction: 'Luogo culturale',
   shop: 'Spazio d’arte',
+  studio: 'Studio d’artista',
+  collector: 'Collezione privata',
+  auction: 'Casa d’aste',
+  event: 'Evento culturale',
+  restoration: 'Laboratorio di restauro',
+  meeting: 'Spazio per incontri',
   other: 'Destinazione',
 };

@@ -1,6 +1,6 @@
 # Third-party notices
 
-The New York 3D Fase 1 module adds no npm dependency and no paid service. It uses the existing Three.js and MapLibre GL JS installations, including the Three.js `OrbitControls` addon.
+The New York 3D Fasi 1–5 modules add no npm dependency and no paid service. They use the existing Three.js and MapLibre GL JS installations, including the Three.js `OrbitControls` and `PointerLockControls` addons. Procedural destination interiors reuse the same MIT-licensed GalleryScene renderer and introduce no third-party models, textures or services.
 
 ## Three.js — MIT
 

@@ -7,6 +7,7 @@ import type { Artwork, Employee, GalleryPlan, InstallationDefinition, Installati
 import type { GamePageProps } from '../lib/page';
 import { api, type ConservationData } from '../lib/api';
 import { cx, formatMoney } from '../lib/format';
+import { restorationQuote } from '../lib/conservation';
 import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
 
 type Tab = 'staff' | 'installations' | 'conservation';
@@ -42,15 +43,6 @@ function installationIcon(kind: InstallationDefinition['kind'], key?: string) {
   if (kind === 'conservation') return <Archive size={20} />;
   if (kind === 'lighting') return <Lightbulb size={20} />;
   return <Monitor size={20} />;
-}
-
-function restorationQuote(artwork: Artwork, discount: number): { cost: number; weeks: number } {
-  const damage = Math.max(1, 100 - artwork.condition);
-  const base = 400 + artwork.currentValue * (damage / 100) * 0.22;
-  return {
-    cost: Math.round(base * (1 - discount) * 100) / 100,
-    weeks: Math.min(5, 1 + Math.ceil(damage / 25)),
-  };
 }
 
 export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, navigate }: GamePageProps) {

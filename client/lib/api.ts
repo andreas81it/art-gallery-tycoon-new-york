@@ -133,6 +133,7 @@ export const api = {
   activateVehicle: (saveId: string, vehicleId: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/${vehicleId}/active`, { method: 'POST' }),
   saveVehiclePosition: (saveId: string, vehicleId: string, position: CityVehiclePosition) => request<CityGarage>(`/api/saves/${saveId}/garage/${vehicleId}/position`, { method: 'PATCH', body: position }),
   activeTransport: (saveId: string) => request<CityTransportTrip | null>(`/api/saves/${saveId}/transport/active`),
+  lastArrival: (saveId: string) => request<CityTransportTrip | null>(`/api/saves/${saveId}/transport/last-arrival`),
   createTransport: (saveId: string, input: TransportTripInput) => request<TransportMutation & { dashboard: DashboardData }>(`/api/saves/${saveId}/transport/trips`, { method: 'POST', body: input }),
   updateTransport: (saveId: string, tripId: string, input: { action: 'start' | 'progress' | 'complete' | 'cancel'; position?: CityTransportPosition; progress?: number }) => request<TransportMutation>(`/api/saves/${saveId}/transport/trips/${tripId}`, { method: 'PATCH', body: input }),
   properties: (saveId: string) => request<Property[]>(`/api/saves/${saveId}/properties`),

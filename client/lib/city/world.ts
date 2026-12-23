@@ -69,6 +69,7 @@ export class CityWorldManager {
   private audioContext: AudioContext | null = null;
   private frame = 0;
   private disposed = false;
+  private paused = false;
   private data: CityDistrictData | null = null;
   private geometry: CityGeometryResult | null = null;
   private destinations: CityDestination[] = [];
@@ -216,6 +217,23 @@ export class CityWorldManager {
 
   flushCityClock(): void {
     this.life.flushClock(performance.now() / 1000);
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return;
+    this.paused = paused;
+    this.keys.clear();
+    this.pendingKeys.clear();
+    this.vehicles.clearTouch();
+    if (paused) {
+      this.flushCityClock();
+      this.vehicles.flush();
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    } else {
+      this.lastFrameAt = 0;
+      this.frame = requestAnimationFrame(this.animate);
+    }
   }
 
   setRoute(navigation: CityNavigation | null): void {
@@ -686,7 +704,7 @@ export class CityWorldManager {
   }
 
   private animate = (time: number): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.paused) return;
     this.frame = requestAnimationFrame(this.animate);
     const delta = this.lastFrameAt ? Math.min(0.2, Math.max(0.001, (time - this.lastFrameAt) / 1000)) : 0.001;
     this.lastFrameAt = time;

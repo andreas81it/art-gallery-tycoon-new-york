@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Ban, Car, Check, Clock, MapPin, Navigation, Route, SkipForward, UserRound } from 'lucide-react';
+import { Ban, Car, Check, Clock, DoorOpen, MapPin, Navigation, Route, SkipForward, UserRound } from 'lucide-react';
 import type { CityDestination, CityPoint } from '../../../shared/city';
 import {
   quoteTransport,
@@ -24,7 +24,7 @@ function durationLabel(seconds: number): string {
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${Math.max(1, minutes)} min`;
 }
 
-export function CityTransportPanel({ navigation, origin, destination, position, activeTrip, telemetry, running, busy, hasPersonalVehicle, error, appointmentId, onNavigate, onBook, onResume, onSkip, onCancel, onDismiss, onOpenAppointment }: {
+export function CityTransportPanel({ navigation, origin, destination, position, activeTrip, telemetry, running, busy, hasPersonalVehicle, error, appointmentId, onNavigate, onBook, onResume, onSkip, onCancel, onDismiss, onOpenAppointment, onEnter }: {
   navigation: CityNavigation | null;
   origin: CityDestination | null;
   destination: CityDestination;
@@ -43,6 +43,7 @@ export function CityTransportPanel({ navigation, origin, destination, position, 
   onCancel: () => void;
   onDismiss: () => void;
   onOpenAppointment: () => void;
+  onEnter?: () => void;
 }) {
   const [mode, setMode] = useState<TransportMode>('taxi');
   const active = activeTrip && (activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') ? activeTrip : null;
@@ -72,7 +73,8 @@ export function CityTransportPanel({ navigation, origin, destination, position, 
           {active && running && <button className="button button-primary button-full" disabled={busy} onClick={onSkip}><SkipForward size={15} /> Salta il trasferimento</button>}
           {active && <button className="button button-ghost button-full" disabled={busy} onClick={onCancel}><Ban size={15} /> Annulla viaggio</button>}
           {!active && <button className="button button-outline button-full" onClick={onDismiss}>Pianifica un altro percorso</button>}
-          {(appointmentId || activeTrip.appointmentId) && activeTrip.status === 'completed' && <button className="button button-primary button-full" onClick={onOpenAppointment}>Apri l’appuntamento in agenda</button>}
+          {activeTrip.status === 'completed' && destination.experience && onEnter && <button className="button button-primary button-full" data-arrival-enter={destination.experience.type} onClick={onEnter}><DoorOpen size={15} /> {destination.experience.entryLabel}</button>}
+          {(appointmentId || activeTrip.appointmentId) && activeTrip.status === 'completed' && <button className="button button-outline button-full" onClick={onOpenAppointment}>Apri l’appuntamento in agenda</button>}
         </div>
         <p className="city-transport-note">Il costo è già registrato nel ledger. L’annullamento prima della partenza prevede il rimborso; il tempo di gioco avanza all’attesa e all’arrivo.</p>
       </div>
