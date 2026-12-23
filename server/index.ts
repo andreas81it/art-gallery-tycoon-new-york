@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import type { AppointmentKind, AppointmentSlot, AppointmentStatus, EventConfiguration, EventQuote, NewGameInput, Paginated } from '../shared/types.js';
+import type { AppointmentKind, AppointmentSlot, AppointmentStatus, EventConfiguration, EventQuote, Exhibition, ExhibitionInput, NewGameInput, Paginated, StudioProfile, StudioVisitResult } from '../shared/types.js';
 import { createRandom, roundMoney } from '../shared/rng.js';
 import { createDatabase, localId, type Row } from './db.js';
 import { createGame } from './seed.js';
@@ -31,8 +31,13 @@ import { contractFeePerYear, getActiveContract, mapContract } from './artists.js
 import {
   APPOINTMENT_KIND_LABELS, APPOINTMENT_SLOTS, createAppointment, ensureInitialRelationships, ensureLifeSchema,
   getConversation, getGalleryLife, listAppointments, listRelationships, replyConversation,
-  rescheduleAppointment, updateAppointmentStatus,
+  rescheduleAppointment, updateAppointmentStatus, visitArtistStudio, recordArtistAcquisition,
 } from './life.js';
+import {
+  createExhibition, deleteExhibition, ensureExhibitionSchema, exhibitionArtworkRows, listExhibitionRows,
+  mapExhibition, openExhibition, updateExhibition,
+} from './exhibitions.js';
+import { buyStudioArtwork, ensureStudioSchema, getStudioPortfolioRows, getStudioVisitStats } from './studios.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -149,9 +154,52 @@ function validWeek(value: unknown, currentWeek: number): number {
   return week;
 }
 
+function exhibitionPayload(database: DatabaseSync, saveId: string, exhibitionId?: string): Exhibition[] {
+  return listExhibitionRows(database, saveId)
+    .filter((row) => !exhibitionId || String(row.id) === exhibitionId)
+    .map((row) => mapExhibition(row, exhibitionArtworkRows(database, saveId, String(row.id)).map(mapArtwork)));
+}
+
+function studioPayload(database: DatabaseSync, saveId: string, artistId: string): StudioProfile {
+  return {
+    ...getStudioVisitStats(database, saveId, artistId),
+    portfolio: getStudioPortfolioRows(database, saveId, artistId).map(mapArtwork),
+  };
+}
+
+function throwCuratorialError(error: unknown): never {
+  const code = error instanceof Error ? error.message : '';
+  const errors: Record<string, { status: number; message: string }> = {
+    INVALID_TITLE: { status: 400, message: 'Il titolo deve contenere da 3 a 120 caratteri' },
+    INVALID_THEME: { status: 400, message: 'Il tema deve contenere da 3 a 160 caratteri' },
+    INVALID_CURATORIAL_TEXT: { status: 400, message: 'Il testo curatoriale deve contenere da 20 a 5.000 caratteri' },
+    INVALID_DURATION: { status: 400, message: 'La durata deve essere tra 1 e 12 settimane' },
+    INVALID_PROMOTION: { status: 400, message: 'Piano di promozione non valido' },
+    INVALID_LIGHTING: { status: 400, message: 'Illuminazione non valida' },
+    INVALID_ARTWORK_COUNT: { status: 400, message: 'Seleziona da 1 a 12 opere' },
+    ARTWORK_NOT_EXHIBITABLE: { status: 409, message: 'Una delle opere non è più disponibile per l’esposizione' },
+    ARTWORK_ALREADY_EXHIBITED: { status: 409, message: 'Un’opera è già allestita in un’altra mostra aperta' },
+    PROPERTY_NOT_FOUND: { status: 404, message: 'Sede non trovata' },
+    FLOOR_NOT_FOUND: { status: 404, message: 'Piano non trovato' },
+    EXHIBITION_NOT_FOUND: { status: 404, message: 'Mostra non trovata' },
+    EXHIBITION_NOT_EDITABLE: { status: 409, message: 'Solo le bozze possono essere modificate o eliminate' },
+    NO_CAPACITY: { status: 409, message: 'Il piano non ha capienza sufficiente: riduci le opere o scegli un altro piano' },
+    ROOM_FULL: { status: 409, message: 'Lo spazio scelto non ha capienza sufficiente' },
+    INSUFFICIENT_CASH: { status: 400, message: 'Liquidità insufficiente per completare l’operazione' },
+    ARTIST_NOT_FOUND: { status: 404, message: 'Artista non trovato' },
+    ARTWORK_NOT_FOUND: { status: 404, message: 'Opera non trovata' },
+    PORTFOLIO_ARTWORK_NOT_AVAILABLE: { status: 409, message: 'Questa opera non è più disponibile nel portfolio' },
+  };
+  const mapped = errors[code];
+  if (mapped) throw new ApiError(mapped.status, mapped.message);
+  throw error;
+}
+
 export function createApp(database: DatabaseSync) {
   const app = express();
   ensureLifeSchema(database);
+  ensureStudioSchema(database);
+  ensureExhibitionSchema(database);
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_request, response) => {
@@ -569,6 +617,7 @@ export function createApp(database: DatabaseSync) {
     response.json({
       artist: { ...mapArtist(row, referenceYear), activeContract: mapContract(contract, week) },
       artworks: artworks.map(mapArtwork),
+      studio: studioPayload(database, saveId, artistId),
       contractOffer: row.emerging && !contract ? {
         feePerYear: contractFeePerYear(row),
         feeByYears: [1, 2, 3, 4, 5].map((years) => ({ years, fee: Math.round(contractFeePerYear(row) * years * 100) / 100 })),
@@ -1002,6 +1051,111 @@ export function createApp(database: DatabaseSync) {
     response.json(reply);
   });
 
+  app.get('/api/saves/:saveId/exhibitions', (request, response) => {
+    const saveId = request.params.saveId;
+    requireSave(database, saveId);
+    response.json(exhibitionPayload(database, saveId));
+  });
+
+  app.post('/api/saves/:saveId/exhibitions', (request, response) => {
+    const saveId = request.params.saveId;
+    try {
+      const exhibitionId = transaction(database, () => {
+        const save = requireSave(database, saveId);
+        return createExhibition(database, saveId, request.body as ExhibitionInput, Number(save.week));
+      });
+      response.status(201).json(exhibitionPayload(database, saveId, exhibitionId)[0]);
+    } catch (error) {
+      throwCuratorialError(error);
+    }
+  });
+
+  app.put('/api/saves/:saveId/exhibitions/:exhibitionId', (request, response) => {
+    const saveId = request.params.saveId;
+    const exhibitionId = request.params.exhibitionId;
+    try {
+      transaction(database, () => {
+        const save = requireSave(database, saveId);
+        updateExhibition(database, saveId, exhibitionId, request.body as ExhibitionInput, Number(save.week));
+      });
+      response.json(exhibitionPayload(database, saveId, exhibitionId)[0]);
+    } catch (error) {
+      throwCuratorialError(error);
+    }
+  });
+
+  app.delete('/api/saves/:saveId/exhibitions/:exhibitionId', (request, response) => {
+    const saveId = request.params.saveId;
+    try {
+      transaction(database, () => {
+        requireSave(database, saveId);
+        deleteExhibition(database, saveId, request.params.exhibitionId);
+      });
+      response.status(204).end();
+    } catch (error) {
+      throwCuratorialError(error);
+    }
+  });
+
+  app.post('/api/saves/:saveId/exhibitions/:exhibitionId/open', (request, response) => {
+    const saveId = request.params.saveId;
+    const exhibitionId = request.params.exhibitionId;
+    try {
+      transaction(database, () => {
+        const save = requireSave(database, saveId);
+        openExhibition(database, saveId, exhibitionId, Number(save.week), String(save.game_date));
+      });
+      response.json({ exhibition: exhibitionPayload(database, saveId, exhibitionId)[0], dashboard: getDashboard(database, saveId) });
+    } catch (error) {
+      throwCuratorialError(error);
+    }
+  });
+
+  app.post('/api/saves/:saveId/artists/:artistId/studio-visit', (request, response) => {
+    const saveId = request.params.saveId;
+    const artistId = request.params.artistId;
+    try {
+      const generated = transaction(database, () => {
+        const save = requireSave(database, saveId);
+        return visitArtistStudio(database, saveId, artistId, Number(save.week), String(save.game_date));
+      });
+      const result: StudioVisitResult = {
+        week: Number((requireSave(database, saveId) as Row).week),
+        alreadyVisited: generated.alreadyVisited,
+        message: generated.message,
+        newArtworks: generated.newArtworks.map(mapArtwork),
+        portfolio: generated.portfolio.map(mapArtwork),
+      };
+      response.json(result);
+    } catch (error) {
+      throwCuratorialError(error);
+    }
+  });
+
+  app.post('/api/saves/:saveId/artists/:artistId/portfolio/:artworkId/buy', (request, response) => {
+    const saveId = request.params.saveId;
+    const artistId = request.params.artistId;
+    const artworkId = request.params.artworkId;
+    try {
+      const purchase = transaction(database, () => {
+        const save = requireSave(database, saveId);
+        const artwork = database.prepare('SELECT title FROM artworks WHERE id = ? AND save_id = ? AND artist_id = ?').get(artworkId, saveId, artistId) as Row | undefined;
+        if (!artwork) throw new Error('ARTWORK_NOT_FOUND');
+        const result = buyStudioArtwork(database, saveId, artistId, artworkId, Number(save.week), String(save.game_date));
+        recordArtistAcquisition(database, saveId, artistId, Number(save.week), String(artwork.title), result.price);
+        return result;
+      });
+      response.json({
+        price: purchase.price,
+        artwork: getArtwork(database, saveId, artworkId),
+        studio: studioPayload(database, saveId, artistId),
+        dashboard: getDashboard(database, saveId),
+      });
+    } catch (error) {
+      throwCuratorialError(error);
+    }
+  });
+
   app.post('/api/saves/:saveId/simulate', (request, response) => {
     const saveId = request.params.saveId;
     requireSave(database, saveId);
@@ -1038,6 +1192,7 @@ export function createApp(database: DatabaseSync) {
       'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artwork_placements', 'employees', 'gallery_installations',
       'gallery_events', 'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
       'news', 'weekly_reports', 'market_indices', 'relationships', 'appointments', 'life_events',
+      'exhibitions', 'exhibition_artworks', 'artist_studio_visits',
     ];
     const data: Record<string, unknown> = { save };
     for (const table of tables) {

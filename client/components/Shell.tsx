@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   BarChart3, Box, CalendarClock, CalendarDays, ChevronRight, GalleryHorizontalEnd, Gavel, LayoutDashboard,
-  LogOut, Map, Menu, Newspaper, Pause, Play, Settings, Store, Users, UsersRound, WalletCards, X,
+  LogOut, Map, Menu, Newspaper, Pause, Play, Presentation, Settings, Store, Users, UsersRound, WalletCards, X,
 } from 'lucide-react';
 import type { DashboardData, PageName } from '../../shared/types';
 import { cx, formatDate, formatMoney } from '../lib/format';
@@ -14,6 +14,7 @@ const NAVIGATION: { id: PageName; label: string; icon: typeof LayoutDashboard }[
   { id: 'gallery', label: 'La mia galleria 3D', icon: Box },
   { id: 'operations', label: 'Operations', icon: UsersRound },
   { id: 'events', label: 'Eventi & orari', icon: CalendarDays },
+  { id: 'exhibitions', label: 'Mostre curatoriali', icon: Presentation },
   { id: 'catalog', label: 'Catalogo & artisti', icon: GalleryHorizontalEnd },
   { id: 'market', label: 'Market desk', icon: Store },
   { id: 'auctions', label: 'Aste', icon: Gavel },
@@ -30,6 +31,7 @@ const TITLES: Record<PageName, { eyebrow: string; title: string }> = {
   gallery: { eyebrow: 'Spazio espositivo', title: 'La mia galleria in 3D' },
   operations: { eyebrow: 'People & collection care', title: 'Personale, spazi e conservazione' },
   events: { eyebrow: 'Programming & hospitality', title: 'Eventi, orari e bigliettazione' },
+  exhibitions: { eyebrow: 'Curatorial projects', title: 'Mostre curatoriali e allestimenti' },
   catalog: { eyebrow: 'Collezione', title: 'Catalogo opere e artisti' },
   market: { eyebrow: 'Acquisizioni', title: 'Market desk' },
   auctions: { eyebrow: 'Bidding room', title: 'Aste pubbliche' },

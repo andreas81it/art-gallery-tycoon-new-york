@@ -2,19 +2,20 @@ import type { ReactNode } from 'react';
 import { X, AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-react';
 import { cx } from '../lib/format';
 
-export function Modal({ title, eyebrow, children, onClose, wide = false, locked = false }: {
+export function Modal({ title, eyebrow, children, onClose, wide = false, extraWide = false, locked = false }: {
   title: string;
   eyebrow?: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  extraWide?: boolean;
   locked?: boolean;
 }) {
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !locked) onClose();
     }}>
-      <section className={cx('modal', wide && 'modal-wide')} role="dialog" aria-modal="true" aria-label={title}>
+      <section className={cx('modal', wide && 'modal-wide', extraWide && 'modal-extra-wide')} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-header">
           <div>
             {eyebrow && <span className="eyebrow">{eyebrow}</span>}

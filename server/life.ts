@@ -7,6 +7,7 @@ import type {
 import { createRandom, hashString, roundMoney } from '../shared/rng.js';
 import type { Row } from './db.js';
 import { insertNews, insertTransaction } from './ledger.js';
+import { generateStudioPortfolio, type StudioGeneration } from './studios.js';
 
 const DAY_LABELS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 const SLOT_LABELS: Record<AppointmentSlot, string> = { morning: 'Mattina', afternoon: 'Pomeriggio', evening: 'Sera' };
@@ -194,6 +195,45 @@ export function recordCollectorSale(database: DatabaseSync, saveId: string, coll
   `).run(affinity, trust, week, JSON.stringify(notes), opinionFor(affinity, trust, current.meetings), saveId, key);
 }
 
+export function visitArtistStudio(database: DatabaseSync, saveId: string, artistId: string, week: number, gameDate: string): StudioGeneration {
+  const artist = database.prepare('SELECT id, name, city FROM artists WHERE id = ? AND save_id = ?').get(artistId, saveId) as Row | undefined;
+  if (!artist) throw new Error('ARTIST_NOT_FOUND');
+  const key = ensureRelationship(database, saveId, 'artist', artistId, String(artist.name), `Artista · studio a ${artist.city}`).npcKey;
+  const generated = generateStudioPortfolio(database, saveId, artistId, week, gameDate);
+  if (!generated.alreadyVisited) {
+    recordMeeting(database, saveId, key, week, generated.message, 5 + generated.newArtworks.length, 3);
+    insertLifeEvent(database, saveId, week, 2, 'studio', `Visita allo studio di ${artist.name}`, generated.message, String(artist.name), 'positive', generated.newArtworks.length > 0);
+    insertNews(database, saveId, week, gameDate, 'Artisti', `Visita privata nello studio di ${artist.name}`, generated.message, 'positive');
+  }
+  return generated;
+}
+
+export function recordArtistAcquisition(database: DatabaseSync, saveId: string, artistId: string, week: number, artworkTitle: string, price: number): void {
+  const artist = database.prepare('SELECT id, name, city FROM artists WHERE id = ? AND save_id = ?').get(artistId, saveId) as Row | undefined;
+  if (!artist) return;
+  const key = ensureRelationship(database, saveId, 'artist', artistId, String(artist.name), `Artista · studio a ${artist.city}`).npcKey;
+  const current = getRelationship(database, saveId, key)!;
+  const affinity = clamp(current.affinity + 4);
+  const trust = clamp(current.trust + 3);
+  const notes = [...current.notes, `Settimana ${week}: hai acquistato «${artworkTitle}» dal suo portfolio per ${roundMoney(price)} USD.`].slice(-12);
+  database.prepare(`
+    UPDATE relationships SET affinity = ?, trust = ?, sales = sales + 1, last_sale_week = ?, notes = ?, opinion = ?
+    WHERE save_id = ? AND npc_key = ?
+  `).run(affinity, trust, week, JSON.stringify(notes), opinionFor(affinity, trust, current.meetings), saveId, key);
+}
+
+export function recordArtistExhibition(database: DatabaseSync, saveId: string, artistId: string, week: number, exhibitionTitle: string): void {
+  const artist = database.prepare('SELECT id, name, city FROM artists WHERE id = ? AND save_id = ?').get(artistId, saveId) as Row | undefined;
+  if (!artist) return;
+  const key = ensureRelationship(database, saveId, 'artist', artistId, String(artist.name), `Artista · studio a ${artist.city}`).npcKey;
+  const current = getRelationship(database, saveId, key)!;
+  const affinity = clamp(current.affinity + 3);
+  const trust = clamp(current.trust + 2);
+  const notes = [...current.notes, `Settimana ${week}: il suo lavoro è stato incluso nel progetto «${exhibitionTitle}» della tua galleria.`].slice(-12);
+  database.prepare('UPDATE relationships SET affinity = ?, trust = ?, notes = ?, opinion = ? WHERE save_id = ? AND npc_key = ?')
+    .run(affinity, trust, JSON.stringify(notes), opinionFor(affinity, trust, current.meetings), saveId, key);
+}
+
 function mapAppointment(row: Row): Appointment {
   return {
     id: String(row.id),
@@ -252,7 +292,7 @@ export function rescheduleAppointment(database: DatabaseSync, saveId: string, ap
   return mapAppointment(database.prepare('SELECT * FROM appointments WHERE id = ?').get(appointmentId) as Row);
 }
 
-function insertLifeEvent(database: DatabaseSync, saveId: string, week: number, day: number, kind: string, title: string, body: string, npcName: string | null, tone: LifeEvent['tone'], important = false): void {
+export function insertLifeEvent(database: DatabaseSync, saveId: string, week: number, day: number, kind: string, title: string, body: string, npcName: string | null, tone: LifeEvent['tone'], important = false): void {
   database.prepare(`
     INSERT INTO life_events (id, save_id, week, day, kind, title, body, npc_name, tone, important, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -297,6 +337,16 @@ function completeAppointments(database: DatabaseSync, saveId: string, appointmen
     if (appointment.npcKey) {
       const [npcType, ...rest] = appointment.npcKey.split(':');
       ensureRelationship(database, saveId, npcType, rest.join(':'), appointment.npcName);
+      if (npcType === 'artist' && appointment.kind === 'studio_visit') {
+        const studio = generateStudioPortfolio(database, saveId, rest.join(':'), appointmentWeek, gameDate);
+        outcome = delegated && studio.newArtworks.length > 0
+          ? `${appointment.delegatedName} ha visitato lo studio per tuo conto. ${studio.message}`
+          : studio.message;
+        affinityDelta += Math.min(6, studio.newArtworks.length * 2);
+        if (studio.newArtworks.length > 0) {
+          insertNews(database, saveId, transactionWeek, gameDate, 'Artisti', `Nuovi lavori dallo studio di ${appointment.npcName}`, studio.message, 'positive');
+        }
+      }
       if (npcType === 'collector' && (appointment.kind === 'collector_visit' || appointment.kind === 'private_viewing') && result.salesCount === 0) {
         const relationship = getRelationship(database, saveId, appointment.npcKey)!;
         const willBuy = relationship.affinity >= 55 && random() < 0.22 + relationship.affinity / 420;
