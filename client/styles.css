@@ -224,6 +224,8 @@ h1, h2 { font-family: 'Italiana', Georgia, serif; font-weight: 400; }
 .index-row > strong { text-align: right; font-size: 10px; }
 .index-row > span:last-child { text-align: right; font-size: 9px; }
 .index-track i { background: #7d8d7c; }
+.property-selector { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 14px; color: var(--muted); font-size: 9px; font-weight: 600; }
+.property-selector select { width: 100%; min-height: 36px; border: 1px solid var(--stone); padding: 7px 9px; background: #fffdf8; color: var(--ink); font-size: 10px; }
 .property-summary h3 { margin: 14px 0 6px; font-size: 15px; }
 .property-summary > p { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; }
 .property-summary > div:not(.property-visual) { display: flex; justify-content: space-between; margin: 15px 0; font-size: 10px; }

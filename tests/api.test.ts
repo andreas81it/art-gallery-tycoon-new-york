@@ -354,6 +354,12 @@ describe('game API', () => {
     expect(room.exhibitionCapacity).toBe(Math.max(0, Number(rawRoom.exhibition_capacity) - cafeCost));
     expect(withCafe.data.installations).toHaveLength(1);
 
+    const installedUpstairs = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'alarm', floorLevel: 1 });
+    expect(installedUpstairs.status).toBe(200);
+    expect(installedUpstairs.data.installations.installed.find((installation) => installation.key === 'alarm')?.floorLevel).toBe(1);
+    const invalidFloor = await request(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'cctv', floorLevel: 99 });
+    expect(invalidFloor.status).toBe(404);
+
     database.prepare('UPDATE gallery_rooms SET exhibition_capacity = 0 WHERE floor_id = (SELECT id FROM gallery_floors WHERE player_property_id = ? AND level = 1)').run(playerPropertyId);
     const full = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[1].id}`, 'PUT', { floorLevel: 1 });
     expect(full.status).toBe(409);

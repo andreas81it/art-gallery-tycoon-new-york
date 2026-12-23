@@ -38,6 +38,7 @@ import {
   mapExhibition, openExhibition, updateExhibition,
 } from './exhibitions.js';
 import { buyStudioArtwork, ensureStudioSchema, getStudioPortfolioRows, getStudioVisitStats } from './studios.js';
+import { ensureActiveAuctions } from './auctions.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -657,14 +658,20 @@ export function createApp(database: DatabaseSync) {
   });
 
   app.get('/api/saves/:saveId/auctions', (request, response) => {
-    requireSave(database, request.params.saveId);
+    const saveId = request.params.saveId;
+    const save = requireSave(database, saveId);
     const status = String(request.query.status ?? 'active');
+    if (status === 'active') {
+      transaction(database, () => ensureActiveAuctions(database, saveId, Number(save.week)));
+    }
     const rows = database.prepare(`
-      SELECT * FROM auctions WHERE save_id = ? AND status = ? ORDER BY ends_week, rowid LIMIT 100
-    `).all(request.params.saveId, status) as Row[];
+      SELECT * FROM auctions WHERE save_id = ? AND status = ?
+        AND (? <> 'active' OR ends_week > ?)
+      ORDER BY ends_week, rowid LIMIT 100
+    `).all(saveId, status, status, Number(save.week)) as Row[];
     response.json(rows.map((row) => ({
       ...mapAuction(row),
-      artwork: getArtwork(database, request.params.saveId, String(row.artwork_id)),
+      artwork: getArtwork(database, saveId, String(row.artwork_id)),
     })));
   });
 

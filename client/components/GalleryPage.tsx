@@ -20,7 +20,7 @@ function destinationKey(floorLevel: number, roomId: string): string {
   return `${floorLevel}:${roomId}`;
 }
 
-export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, notify }: GamePageProps) {
+export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, notify, selectedPropertyId, onSelectProperty }: GamePageProps) {
   const [inventory, setInventory] = useState<Paginated<Artwork> | null>(null);
   const [plan, setPlan] = useState<GalleryPlan | null>(null);
   const [selectedFloor, setSelectedFloor] = useState<FloorSelection>('all');
@@ -28,7 +28,6 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [confirmUnlistAll, setConfirmUnlistAll] = useState(false);
-  const [selectedPropertyId, setSelectedPropertyId] = useState('');
   const playerProperty = dashboard.properties.find((item) => item.id === selectedPropertyId) ?? dashboard.properties[0];
   const saveId = dashboard.save.id;
   const playerPropertyId = playerProperty?.id;
@@ -170,7 +169,7 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
   return (
     <div className="gallery-page">
       <section className="gallery-heading"><div><span className="eyebrow">DIGITAL TWIN · PLANIMETRIA PERSISTENTE</span><h2>{property.name}</h2><p><MapPin size={14} /> {property.address} · {property.neighborhood}</p></div><div><span>{playerProperty.tenure === 'purchase' ? 'Proprietà' : 'Sede in affitto'}</span><strong>{plan?.floors.length ?? property.floors} piani · {plan?.floors.flatMap((floor) => floor.rooms).length ?? property.rooms} sale · {property.area} m²</strong></div></section>
-      {dashboard.properties.length > 1 && <section className="panel gallery-property-picker"><header className="panel-header"><div><span className="eyebrow">HAI PIÙ SEDI</span><h3>Quale galleria visualizzare nel render 3D</h3></div><span>{dashboard.properties.length} sedi</span></header><div className="gallery-property-options">{dashboard.properties.map((item) => <button key={item.id} type="button" className={`gallery-property-option${item.id === playerProperty.id ? ' active' : ''}`} onClick={() => setSelectedPropertyId(item.id)}><strong>{item.property.name}</strong><span>{item.property.neighborhood} · {item.property.area} m² · {item.tenure === 'purchase' ? 'Proprietà' : 'Affitto'}</span></button>)}</div></section>}
+      {dashboard.properties.length > 1 && <section className="panel gallery-property-picker"><header className="panel-header"><div><span className="eyebrow">HAI PIÙ SEDI</span><h3>Quale galleria visualizzare nel render 3D</h3></div><span>{dashboard.properties.length} sedi</span></header><div className="gallery-property-options">{dashboard.properties.map((item) => <button key={item.id} type="button" className={`gallery-property-option${item.id === playerProperty.id ? ' active' : ''}`} onClick={() => onSelectProperty(item.id)}><strong>{item.property.name}</strong><span>{item.property.neighborhood} · {item.property.area} m² · {item.tenure === 'purchase' ? 'Proprietà' : 'Affitto'}</span></button>)}</div></section>}
       {error && <div className="form-error">{error}</div>}
       {!plan || !inventory ? <LoadingBlock label="Lettura della planimetria e allestimento della scena 3D" /> : <>
         <div className="gallery-workspace">

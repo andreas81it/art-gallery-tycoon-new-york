@@ -12,6 +12,7 @@ import { completeScheduledEvents } from './events.js';
 import { insertNews, insertTransaction } from './ledger.js';
 import { recordCollectorSale, simulateGalleryLife } from './life.js';
 import { advanceExhibitions } from './exhibitions.js';
+import { ensureActiveAuctions } from './auctions.js';
 
 export { insertNews, insertTransaction } from './ledger.js';
 
@@ -342,6 +343,11 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
         WHERE id = ? AND save_id = ?
       `).run(artwork.id, saveId);
     }
+  }
+
+  const restockedAuctions = ensureActiveAuctions(database, saveId, week);
+  if (restockedAuctions > 0) {
+    headlines.push(`${restockedAuctions} nuovi lotti pubblicati nella sala aste`);
   }
 
   const averageMarketChange = artworkRows.length > 0 ? changeSum / artworkRows.length : 0;

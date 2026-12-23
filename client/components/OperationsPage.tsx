@@ -3,7 +3,7 @@ import {
   AlertTriangle, Archive, BriefcaseBusiness, Coffee, Hammer, Lightbulb,
   Monitor, Power, ShieldCheck, UserMinus, UserPlus, UsersRound, Wrench,
 } from 'lucide-react';
-import type { Artwork, Employee, InstallationDefinition, InstallationResponse, StaffResponse } from '../../shared/types';
+import type { Artwork, Employee, GalleryPlan, InstallationDefinition, InstallationResponse, StaffResponse } from '../../shared/types';
 import type { GamePageProps } from '../lib/page';
 import { api, type ConservationData } from '../lib/api';
 import { cx, formatMoney } from '../lib/format';
@@ -64,8 +64,12 @@ export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, na
   const [statusFilter, setStatusFilter] = useState('attention');
   const [propertyId, setPropertyId] = useState(dashboard.properties[0]?.id ?? '');
   const [installationFloor, setInstallationFloor] = useState(0);
+  const [propertyPlan, setPropertyPlan] = useState<GalleryPlan | null>(null);
   const [busyId, setBusyId] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const selectedPropertyId = dashboard.properties.some((property) => property.id === propertyId)
+    ? propertyId
+    : dashboard.properties[0]?.id ?? '';
 
   useEffect(() => {
     let active = true;
@@ -89,7 +93,22 @@ export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, na
     }
   }, [dashboard.properties, propertyId]);
 
-  useEffect(() => setInstallationFloor(0), [propertyId]);
+  useEffect(() => {
+    let active = true;
+    setPropertyPlan(null);
+    if (!selectedPropertyId) return;
+    api.galleryPlan(saveId, selectedPropertyId)
+      .then((plan) => { if (active) setPropertyPlan(plan); })
+      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Caricamento dei piani non riuscito'); });
+    return () => { active = false; };
+  }, [saveId, selectedPropertyId, dashboard.save.updatedAt]);
+
+  useEffect(() => {
+    const floors = propertyPlan?.floors ?? [];
+    if (floors.length > 0 && !floors.some((floor) => floor.level === installationFloor)) {
+      setInstallationFloor(floors[0].level);
+    }
+  }, [propertyPlan, installationFloor]);
 
   const roles = useMemo(() => {
     if (!staff) return [];
@@ -134,15 +153,19 @@ export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, na
   }
 
   function askInstall(definition: InstallationDefinition) {
-    const property = dashboard.properties.find((item) => item.id === propertyId);
-    if (!property) return;
+    const property = dashboard.properties.find((item) => item.id === selectedPropertyId);
+    const floor = propertyPlan?.floors.find((item) => item.level === installationFloor);
+    if (!property || !floor) {
+      notify('Seleziona una sede e un piano valido', 'error');
+      return;
+    }
     setConfirmation({
       key: `install-${definition.key}`,
       title: `Installare ${definition.name}?`,
-      description: <div><p>{definition.description}</p><p>Sede: <strong>{property.property.name}</strong> · Piano <strong>{installationFloor}</strong></p><p>Costo iniziale <strong>{formatMoney(definition.cost)}</strong>, poi {formatMoney(definition.monthlyCost)} ogni quattro settimane.</p><small>{definition.effectLabel}</small></div>,
+      description: <div><p>{definition.description}</p><p>Sede: <strong>{property.property.name}</strong> · Piano <strong>{floor.name}</strong></p><p>Costo iniziale <strong>{formatMoney(definition.cost)}</strong>, poi {formatMoney(definition.monthlyCost)} ogni quattro settimane.</p><small>{definition.effectLabel}</small></div>,
       confirmLabel: 'Conferma installazione',
       action: () => perform(`install-${definition.key}`, async () => {
-        const result = await api.install(saveId, property.id, definition.key, installationFloor);
+        const result = await api.install(saveId, property.id, definition.key, floor.level);
         setInstallations(result.installations);
         onDashboard(result.dashboard);
       }, `Installazione completata: ${definition.name}.`),
@@ -158,11 +181,16 @@ export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, na
   }
 
   function locateInstallation(installation: InstallationResponse['installed'][number]) {
+    const floor = propertyPlan?.floors.find((item) => item.level === installationFloor);
+    if (!floor) {
+      notify('Seleziona un piano valido', 'error');
+      return;
+    }
     void perform(`locate-${installation.id}`, async () => {
-      const result = await api.setInstallationFloor(saveId, installation.id, installationFloor);
+      const result = await api.setInstallationFloor(saveId, installation.id, floor.level);
       setInstallations(result.installations);
       onDashboard(result.dashboard);
-    }, `${installation.name} collocata al piano ${installationFloor}.`);
+    }, `${installation.name} collocata al ${floor.name.toLowerCase()}.`);
   }
 
   function askRestore(artwork: Artwork) {
@@ -199,9 +227,6 @@ export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, na
   }
 
   const filteredCandidates = staff?.candidates.filter((employee) => !roleFilter || employee.role === roleFilter) ?? [];
-  const selectedPropertyId = dashboard.properties.some((property) => property.id === propertyId)
-    ? propertyId
-    : dashboard.properties[0]?.id ?? '';
   const installedHere = installations?.installed.filter((installation) => installation.playerPropertyId === selectedPropertyId) ?? [];
   const installedKeys = new Set(installedHere.map((installation) => installation.key));
   const visibleArtworks = conservation?.artworks.filter((artwork) => {
@@ -234,12 +259,12 @@ export function OperationsPage({ dashboard, onDashboard, notify, openArtwork, na
         </div>}
 
         {tab === 'installations' && installations && <div className="operations-section">
-          <section className="panel installation-toolbar"><div><span className="eyebrow">SEDE DI INSTALLAZIONE</span><h3>Configura gli spazi operativi</h3></div>{dashboard.properties.length > 0 ? <><label className="compact-filter">Sede<select value={selectedPropertyId} onChange={(event) => setPropertyId(event.target.value)}>{dashboard.properties.map((property) => <option key={property.id} value={property.id}>{property.property.name} · {property.property.neighborhood}</option>)}</select></label><label className="compact-filter">Piano<select value={installationFloor} onChange={(event) => setInstallationFloor(Number(event.target.value))}>{Array.from({ length: dashboard.properties.find((property) => property.id === selectedPropertyId)?.property.floors ?? 1 }, (_, level) => <option key={level} value={level}>{level === 0 ? 'Piano terra' : `Piano ${level}`}</option>)}</select></label></> : <button className="button button-primary" onClick={() => navigate('map')}>Scegli una sede</button>}</section>
+          <section className="panel installation-toolbar"><div><span className="eyebrow">SEDE E PIANO DI INSTALLAZIONE</span><h3>Configura gli spazi operativi</h3></div>{dashboard.properties.length > 0 ? <><label className="compact-filter">Sede<select value={selectedPropertyId} onChange={(event) => setPropertyId(event.target.value)}>{dashboard.properties.map((property) => <option key={property.id} value={property.id}>{property.property.name} · {property.property.neighborhood}</option>)}</select></label><label className="compact-filter">Piano<select aria-label="Piano di installazione" value={installationFloor} disabled={!propertyPlan} onChange={(event) => setInstallationFloor(Number(event.target.value))}>{propertyPlan?.floors.map((floor) => <option key={floor.id} value={floor.level}>{floor.name} · {floor.rooms.length} sale</option>)}</select></label></> : <button className="button button-primary" onClick={() => navigate('map')}>Scegli una sede</button>}</section>
           {dashboard.properties.length === 0 ? <EmptyState title="Prima serve una galleria" description="Acquista o affitta un immobile dalla mappa per installare aree e strumenti." /> : <>
             {installedHere.length > 0 && <section className="panel"><header className="panel-header"><div><span className="eyebrow">ACTIVE SYSTEMS</span><h3>Installazioni nella sede</h3></div></header><div className="installed-list">{installedHere.map((installation) => <div key={installation.id} className={cx(!installation.active && 'inactive')}><span className="installation-icon">{installationIcon(installation.kind)}</span><div><strong>{installation.name}</strong><small>{installation.effectLabel}</small><small>{installation.floorLevel === null ? 'Da collocare · occupa spazio solo dopo l’assegnazione' : `Piano ${installation.floorLevel} · ${installation.roomName} · ${installation.width} × ${installation.depth} m · −${installation.capacityCost} slot`}</small></div><span>{installation.active ? 'Attiva' : 'Sospesa'}</span><div className="installed-actions">{installation.floorLevel === null && <button className="button button-primary button-small" disabled={busyId === `locate-${installation.id}`} onClick={() => locateInstallation(installation)}>Colloca al piano {installationFloor}</button>}<button className="button button-outline button-small" disabled={busyId === `toggle-${installation.id}`} onClick={() => toggleInstallation(installation)}><Power size={14} />{installation.active ? 'Disattiva' : 'Attiva'}</button></div></div>)}</div></section>}
             <div className="installation-grid">{installations.catalog.map((definition) => {
               const installed = installedKeys.has(definition.key);
-              return <article className="installation-card" key={definition.key}><div className="installation-card-head"><span className="installation-icon">{installationIcon(definition.kind)}</span><span className="eyebrow">{KIND_LABELS[definition.kind]}</span></div><h3>{definition.name}</h3><p>{definition.description}</p><div className="installation-effect">{definition.effectLabel}<small>Ingombro {definition.width} × {definition.depth} m · −{definition.capacityCost} slot espositivi</small></div><footer><div><strong>{formatMoney(definition.cost)}</strong><small>+ {formatMoney(definition.monthlyCost, true)} / mese</small></div><button className="button button-primary button-small" disabled={installed || dashboard.metrics.cash < definition.cost || busyId === `install-${definition.key}`} onClick={() => askInstall(definition)}>{installed ? 'Installata' : 'Installa'}</button></footer></article>;
+              return <article className="installation-card" key={definition.key}><div className="installation-card-head"><span className="installation-icon">{installationIcon(definition.kind)}</span><span className="eyebrow">{KIND_LABELS[definition.kind]}</span></div><h3>{definition.name}</h3><p>{definition.description}</p><div className="installation-effect">{definition.effectLabel}<small>Ingombro {definition.width} × {definition.depth} m · −{definition.capacityCost} slot espositivi</small></div><footer><div><strong>{formatMoney(definition.cost)}</strong><small>+ {formatMoney(definition.monthlyCost, true)} / mese</small></div><button className="button button-primary button-small" disabled={installed || !propertyPlan || dashboard.metrics.cash < definition.cost || busyId === `install-${definition.key}`} onClick={() => askInstall(definition)}>{installed ? 'Installata' : 'Installa'}</button></footer></article>;
             })}</div>
           </>}
         </div>}

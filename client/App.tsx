@@ -33,6 +33,7 @@ export default function App() {
   const [simulating, setSimulating] = useState(false);
   const [reports, setReports] = useState<WeeklyReport[] | null>(null);
   const [selectedArtwork, setSelectedArtwork] = useState<string | null>(null);
+  const [selectedPropertyId, setSelectedPropertyId] = useState('');
   const [detailVersion, setDetailVersion] = useState(0);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -117,6 +118,7 @@ export default function App() {
   function exitToMenu() {
     setDashboard(null);
     setSelectedArtwork(null);
+    setSelectedPropertyId('');
     localStorage.removeItem('agt-last-save');
     refreshSaves().catch((reason) => notify(reason.message, 'error'));
   }
@@ -125,6 +127,9 @@ export default function App() {
   if (startupError) return <div className="app-loading"><span className="brand-mark">AG</span><strong>Server non raggiungibile</strong><span>{startupError}</span><button className="button button-primary" onClick={() => window.location.reload()}>Riprova</button></div>;
   if (!dashboard) return <><StartScreen saves={saves} loading={false} onLoad={load} onDelete={remove} onCreate={create} />{toast && <Toast {...toast} onClose={() => setToast(null)} />}</>;
 
+  const activePropertyId = dashboard.properties.some((property) => property.id === selectedPropertyId)
+    ? selectedPropertyId
+    : dashboard.properties[0]?.id ?? '';
   const pageProps: GamePageProps = {
     dashboard,
     onDashboard: setDashboard,
@@ -132,6 +137,8 @@ export default function App() {
     notify,
     openArtwork: setSelectedArtwork,
     navigate: setPage,
+    selectedPropertyId: activePropertyId,
+    onSelectProperty: setSelectedPropertyId,
   };
 
   function renderPage() {

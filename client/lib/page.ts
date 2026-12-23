@@ -7,4 +7,6 @@ export interface GamePageProps {
   notify: (message: string, tone?: 'success' | 'error') => void;
   openArtwork: (artworkId: string) => void;
   navigate: (page: PageName) => void;
+  selectedPropertyId: string;
+  onSelectProperty: (propertyId: string) => void;
 }
