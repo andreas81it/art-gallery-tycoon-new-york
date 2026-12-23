@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Box, Focus, Rotate3D } from 'lucide-react';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { Box, Focus, Footprints, LogOut, MousePointer2, Rotate3D } from 'lucide-react';
 import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, GalleryRoom } from '../../shared/types';
 import { api } from '../lib/api';
-import { artworkRealSize, doorWidthFor, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
+import { artworkRealSize, doorWidthFor, GALLERY_VERTICAL_SCALE, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
+import { moveWalkthrough, walkthroughObstaclesForFloor, walkthroughStaffObstacle, walkthroughStart, type WalkthroughObstacle } from '../lib/first-person';
 
 function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
@@ -155,15 +157,28 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
 }) {
   const container = useRef<HTMLDivElement>(null);
   const setView = useRef<(mode: 'perspective' | 'top') => void>(() => undefined);
+  const setWalkthrough = useRef<(enabled: boolean) => void>(() => undefined);
+  const changeWalkFloor = useRef<(level: number) => void>(() => undefined);
+  const lockWalkthrough = useRef<() => void>(() => undefined);
+  const modeRef = useRef<'orbit' | 'first-person'>('orbit');
+  const walkFloorRef = useRef(0);
+  const [mode, setMode] = useState<'orbit' | 'first-person'>('orbit');
+  const [walkFloor, setWalkFloor] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const [lockError, setLockError] = useState('');
   const [error, setError] = useState('');
   const [textureError, setTextureError] = useState('');
   const property = plan.playerProperty.property;
+  modeRef.current = mode;
+  walkFloorRef.current = walkFloor;
 
   useEffect(() => {
     const element = container.current;
     if (!element) return;
     setError('');
     setTextureError('');
+    setLocked(false);
+    setLockError('');
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: quality !== 'low', powerPreference: quality === 'low' ? 'low-power' : 'high-performance' });
@@ -173,11 +188,18 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     }
 
     let disposed = false;
+    let walking = false;
     let animationFrame = 0;
+    let activeWalkFloor = selectedFloor === 'all' ? walkFloorRef.current : selectedFloor;
+    let activeFloor = plan.floors.find((floor) => floor.level === activeWalkFloor);
+    let activeObstacles: WalkthroughObstacle[] = [];
+    let activeStaffObstacles: WalkthroughObstacle[] = [];
+    const keys = new Set<string>();
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#d9d5cc');
     scene.fog = new THREE.Fog('#d9d5cc', 35, 90);
-    const camera = new THREE.PerspectiveCamera(44, element.clientWidth / Math.max(1, element.clientHeight), 0.1, 180);
+    const camera = new THREE.PerspectiveCamera(44, element.clientWidth / Math.max(1, element.clientHeight), 0.05, 180);
+    camera.rotation.order = 'YXZ';
     renderer.setSize(element.clientWidth, element.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -193,6 +215,10 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     controls.minDistance = 4;
     controls.maxDistance = 100;
     controls.maxPolarAngle = Math.PI / 2.04;
+    const walkControls = new PointerLockControls(camera, renderer.domElement);
+    walkControls.enabled = false;
+    walkControls.minPolarAngle = Math.PI * 0.2;
+    walkControls.maxPolarAngle = Math.PI * 0.8;
 
     scene.add(new THREE.HemisphereLight('#fff8e9', '#53564f', 2.1));
     const daylight = new THREE.DirectionalLight('#fff4df', 3.1);
@@ -205,6 +231,10 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     const maxHeight = Math.max(...plan.floors.map((floor) => floor.height));
     const floorRise = maxHeight + 1.5;
     const roomGroups = new Map<string, THREE.Group>();
+    const floorGroups = new Map<number, { group: THREE.Group; baseY: number }>();
+    const walkthroughWalls: THREE.Mesh[] = [];
+    const walkthroughCeilings: THREE.Mesh[] = [];
+    const staffObstacles: { floorLevel: number; obstacle: WalkthroughObstacle }[] = [];
     const textureLoader = new THREE.TextureLoader();
     const loadTexture = (artwork: Artwork, material: THREE.MeshStandardMaterial) => {
       textureLoader.load(api.artworkAsset(saveId, artwork), (texture) => {
@@ -223,6 +253,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       const floorGroup = new THREE.Group();
       floorGroup.position.y = baseY;
       scene.add(floorGroup);
+      floorGroups.set(floor.level, { group: floorGroup, baseY });
       addBox(floorGroup, floor.width + 0.35, 0.16, floor.depth + 0.35, '#c8c0b2', 0, -0.11, 0);
 
       floor.rooms.forEach((room) => {
@@ -232,15 +263,30 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         roomGroups.set(room.id, roomGroup);
         addBox(roomGroup, room.width, 0.08, room.depth, room.floorColor, 0, 0, 0);
         const wallHeight = renderWallHeight(room);
+        const realWallHeight = wallHeight / GALLERY_VERTICAL_SCALE;
         const wall = room.wallColor;
-        addBox(roomGroup, room.width, wallHeight, 0.12, wall, 0, wallHeight / 2, -room.depth / 2);
-        addBox(roomGroup, 0.12, wallHeight, room.depth, wall, -room.width / 2, wallHeight / 2, 0);
-        addBox(roomGroup, 0.12, wallHeight, room.depth, wall, room.width / 2, wallHeight / 2, 0);
+        const registerWall = (mesh: THREE.Mesh, header = false) => {
+          mesh.userData.walkthroughWall = {
+            orbitY: mesh.position.y,
+            orbitScaleY: mesh.scale.y,
+            realY: header ? realWallHeight - 0.11 : realWallHeight / 2,
+            realScaleY: header ? mesh.scale.y : realWallHeight / wallHeight,
+          };
+          walkthroughWalls.push(mesh);
+        };
+        registerWall(addBox(roomGroup, room.width, wallHeight, 0.12, wall, 0, wallHeight / 2, -room.depth / 2));
+        registerWall(addBox(roomGroup, 0.12, wallHeight, room.depth, wall, -room.width / 2, wallHeight / 2, 0));
+        registerWall(addBox(roomGroup, 0.12, wallHeight, room.depth, wall, room.width / 2, wallHeight / 2, 0));
         const doorWidth = doorWidthFor(room);
         const segment = Math.max(0.1, (room.width - doorWidth) / 2);
-        addBox(roomGroup, segment, wallHeight, 0.12, wall, -room.width / 2 + segment / 2, wallHeight / 2, room.depth / 2);
-        addBox(roomGroup, segment, wallHeight, 0.12, wall, room.width / 2 - segment / 2, wallHeight / 2, room.depth / 2);
-        addBox(roomGroup, doorWidth, 0.22, 0.12, wall, 0, wallHeight - 0.11, room.depth / 2);
+        registerWall(addBox(roomGroup, segment, wallHeight, 0.12, wall, -room.width / 2 + segment / 2, wallHeight / 2, room.depth / 2));
+        registerWall(addBox(roomGroup, segment, wallHeight, 0.12, wall, room.width / 2 - segment / 2, wallHeight / 2, room.depth / 2));
+        registerWall(addBox(roomGroup, doorWidth, 0.22, 0.12, wall, 0, wallHeight - 0.11, room.depth / 2), true);
+        const ceiling = addBox(roomGroup, room.width, 0.08, room.depth, '#f3efe6', 0, realWallHeight + 0.04, 0);
+        ceiling.castShadow = false;
+        ceiling.visible = false;
+        ceiling.userData.walkthroughCeiling = { orbitY: wallHeight + 0.04, realY: realWallHeight + 0.04 };
+        walkthroughCeilings.push(ceiling);
         addFurniture(roomGroup, room);
         plan.installations
           .filter((installation) => installation.floorLevel === floor.level && installation.roomId === room.id)
@@ -341,7 +387,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
         localZ = room ? room.depth * 0.2 - 0.85 : -0.8;
       }
       const roomGroup = room ? roomGroups.get(room.id) : undefined;
-      if (!roomGroup) return;
+      if (!room || !roomGroup) return;
       const person = new THREE.Group();
       person.position.set(localX, 0, localZ);
       const bodyHeight = staffHeight * 0.6;
@@ -360,6 +406,8 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       person.add(label);
       person.rotation.y = Math.PI * 0.15 * (index % 3 - 1);
       roomGroup.add(person);
+      const staffFloor = visibleFloors.find((floor) => floor.rooms.some((item) => item.id === room.id));
+      if (staffFloor) staffObstacles.push({ floorLevel: staffFloor.level, obstacle: walkthroughStaffObstacle(room, localX, localZ) });
     });
 
     const maxWidth = Math.max(...visibleFloors.map((floor) => floor.width)) + 4;
@@ -368,13 +416,190 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     const targetY = totalRise / 2 + 0.8;
     const perspective = new THREE.Vector3(maxWidth * 0.85, totalRise + maxDepth * 0.95 + 5.5, maxDepth * 1.2);
     const top = new THREE.Vector3(0, Math.max(maxWidth, maxDepth) * 1.45 + totalRise + 5, 0.01);
-    const applyView = (mode: 'perspective' | 'top') => {
-      camera.position.copy(mode === 'top' ? top : perspective);
-      controls.target.set(0, mode === 'top' ? totalRise / 2 : targetY, 0);
+    const orbitPosition = new THREE.Vector3();
+    const orbitQuaternion = new THREE.Quaternion();
+    const orbitTarget = new THREE.Vector3();
+    let hasOrbitSnapshot = false;
+
+    const applyView = (view: 'perspective' | 'top') => {
+      camera.position.copy(view === 'top' ? top : perspective);
+      controls.target.set(0, view === 'top' ? totalRise / 2 : targetY, 0);
       controls.update();
     };
+
+    const setSpritesVisible = (visible: boolean) => {
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.Sprite)) return;
+        if (visible) {
+          object.visible = object.userData.orbitVisible !== false;
+        } else {
+          object.userData.orbitVisible = object.visible;
+          object.visible = false;
+        }
+      });
+    };
+
+    const applyWalkFloor = (level: number, resetCamera: boolean) => {
+      activeWalkFloor = level;
+      activeFloor = plan.floors.find((floor) => floor.level === level);
+      floorGroups.forEach((entry, floorLevel) => {
+        const active = floorLevel === level;
+        entry.group.visible = active;
+        entry.group.position.y = active ? 0 : entry.baseY;
+      });
+      activeObstacles = activeFloor ? walkthroughObstaclesForFloor(activeFloor, plan.installations, placements) : [];
+      activeStaffObstacles = staffObstacles.filter((item) => item.floorLevel === level).map((item) => item.obstacle);
+      if (resetCamera && activeFloor) {
+        const start = walkthroughStart(activeFloor);
+        camera.position.set(start.x, start.eyeHeight, start.z);
+        camera.quaternion.setFromEuler(new THREE.Euler(0, 0, 0, 'YXZ'));
+      }
+    };
+
+    const setWalkthroughArchitecture = (enabled: boolean) => {
+      for (const wall of walkthroughWalls) {
+        const data = wall.userData.walkthroughWall;
+        wall.position.y = enabled ? data.realY : data.orbitY;
+        wall.scale.y = enabled ? data.realScaleY : data.orbitScaleY;
+      }
+      for (const ceiling of walkthroughCeilings) {
+        const data = ceiling.userData.walkthroughCeiling;
+        ceiling.visible = enabled;
+        ceiling.position.y = enabled ? data.realY : data.orbitY;
+      }
+    };
+
+    const restoreOrbit = () => {
+      camera.fov = 44;
+      camera.updateProjectionMatrix();
+      floorGroups.forEach((entry) => {
+        entry.group.visible = true;
+        entry.group.position.y = entry.baseY;
+      });
+      setWalkthroughArchitecture(false);
+      setSpritesVisible(true);
+      if (hasOrbitSnapshot) {
+        camera.position.copy(orbitPosition);
+        camera.quaternion.copy(orbitQuaternion);
+        controls.target.copy(orbitTarget);
+        controls.update();
+      } else {
+        applyView('perspective');
+      }
+    };
+
+    const exitWalkthrough = (unlock = true) => {
+      if (!walking) return;
+      walking = false;
+      keys.clear();
+      walkControls.enabled = false;
+      controls.enabled = true;
+      if (unlock && walkControls.isLocked) walkControls.unlock();
+      restoreOrbit();
+      modeRef.current = 'orbit';
+      setMode('orbit');
+      setLocked(false);
+      setLockError('');
+    };
+
+    const enterWalkthrough = () => {
+      if (walking) {
+        if (!walkControls.isLocked) walkControls.lock();
+        return;
+      }
+      orbitPosition.copy(camera.position);
+      orbitQuaternion.copy(camera.quaternion);
+      orbitTarget.copy(controls.target);
+      hasOrbitSnapshot = true;
+      walking = true;
+      modeRef.current = 'first-person';
+      setMode('first-person');
+      setLockError('');
+      controls.enabled = false;
+      walkControls.enabled = true;
+      camera.fov = 68;
+      camera.updateProjectionMatrix();
+      activeWalkFloor = selectedFloor === 'all' ? walkFloorRef.current : selectedFloor;
+      applyWalkFloor(activeWalkFloor, true);
+      setWalkthroughArchitecture(true);
+      setSpritesVisible(false);
+      walkControls.lock();
+    };
+
+    const onLock = () => {
+      if (disposed || !walking) return;
+      setLocked(true);
+      setLockError('');
+    };
+    const onUnlock = () => {
+      if (disposed) return;
+      setLocked(false);
+      if (walking) exitWalkthrough(false);
+    };
+    const onPointerLockError = () => {
+      if (!disposed && walking) setLockError('Il browser non ha consentito la cattura del mouse. Clicca di nuovo nella scena per provare.');
+    };
+    const onCanvasClick = () => {
+      if (walking && !walkControls.isLocked) walkControls.lock();
+    };
+    const controlCodes = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
+    const movementCodes = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (walking && event.code === 'Escape') {
+        event.preventDefault();
+        exitWalkthrough();
+        return;
+      }
+      if (!walking || !walkControls.isLocked) return;
+      if (selectedFloor === 'all' && (event.code === 'PageUp' || event.code === 'PageDown')) {
+        event.preventDefault();
+        const levels = visibleFloors.map((floor) => floor.level);
+        const currentIndex = Math.max(0, levels.indexOf(activeWalkFloor));
+        const nextIndex = event.code === 'PageUp' ? Math.max(0, currentIndex - 1) : Math.min(levels.length - 1, currentIndex + 1);
+        changeWalkFloor.current(levels[nextIndex]);
+        keys.clear();
+        return;
+      }
+      if (!controlCodes.has(event.code)) return;
+      keys.add(event.code);
+      if (movementCodes.has(event.code)) event.preventDefault();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      keys.delete(event.code);
+      if (walking && movementCodes.has(event.code)) event.preventDefault();
+    };
+    const clearKeys = () => keys.clear();
+
+    walkControls.addEventListener('lock', onLock);
+    walkControls.addEventListener('unlock', onUnlock);
+    document.addEventListener('pointerlockerror', onPointerLockError);
+    renderer.domElement.addEventListener('click', onCanvasClick);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearKeys);
     setView.current = applyView;
-    applyView('perspective');
+    setWalkthrough.current = (enabled) => { if (enabled) enterWalkthrough(); else exitWalkthrough(); };
+    changeWalkFloor.current = (level) => {
+      if (!walking || !floorGroups.has(level)) return;
+      walkFloorRef.current = level;
+      setWalkFloor(level);
+      applyWalkFloor(level, true);
+    };
+    lockWalkthrough.current = () => { if (walking && !walkControls.isLocked) walkControls.lock(); };
+
+    if (modeRef.current === 'first-person') {
+      walking = true;
+      controls.enabled = false;
+      walkControls.enabled = true;
+      camera.fov = 68;
+      camera.updateProjectionMatrix();
+      activeWalkFloor = selectedFloor === 'all' ? walkFloorRef.current : selectedFloor;
+      applyWalkFloor(activeWalkFloor, true);
+      setWalkthroughArchitecture(true);
+      setSpritesVisible(false);
+    } else {
+      applyView('perspective');
+    }
 
     const resizeObserver = new ResizeObserver(() => {
       const nextWidth = element.clientWidth;
@@ -384,9 +609,36 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       renderer.setSize(nextWidth, nextHeight);
     });
     resizeObserver.observe(element);
+    const clock = new THREE.Clock();
+    const forwardVector = new THREE.Vector3();
+    const rightVector = new THREE.Vector3();
+    const direction = new THREE.Vector3();
     const animate = () => {
       if (disposed) return;
-      controls.update();
+      const delta = Math.min(clock.getDelta(), 0.05);
+      if (!walking) {
+        controls.update();
+      } else if (walkControls.isLocked && activeFloor) {
+        const forwardInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+        const rightInput = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+        if (forwardInput !== 0 || rightInput !== 0) {
+          camera.getWorldDirection(forwardVector);
+          forwardVector.y = 0;
+          if (forwardVector.lengthSq() < 0.0001) forwardVector.set(0, 0, -1);
+          forwardVector.normalize();
+          rightVector.crossVectors(forwardVector, camera.up).normalize();
+          direction.set(0, 0, 0).addScaledVector(forwardVector, forwardInput).addScaledVector(rightVector, rightInput).normalize();
+          const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4 : 2.35;
+          const next = moveWalkthrough(
+            camera.position,
+            { x: direction.x * speed * delta, z: direction.z * speed * delta },
+            activeFloor,
+            [...activeObstacles, ...activeStaffObstacles],
+          );
+          camera.position.x = next.x;
+          camera.position.z = next.z;
+        }
+      }
       renderer.render(scene, camera);
       animationFrame = requestAnimationFrame(animate);
     };
@@ -394,8 +646,19 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
 
     return () => {
       disposed = true;
+      walking = false;
+      keys.clear();
       cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();
+      if (walkControls.isLocked) walkControls.unlock();
+      walkControls.removeEventListener('lock', onLock);
+      walkControls.removeEventListener('unlock', onUnlock);
+      document.removeEventListener('pointerlockerror', onPointerLockError);
+      renderer.domElement.removeEventListener('click', onCanvasClick);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearKeys);
+      walkControls.dispose();
       controls.dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Sprite) {
@@ -410,15 +673,39 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       renderer.dispose();
       renderer.domElement.remove();
       setView.current = () => undefined;
+      setWalkthrough.current = () => undefined;
+      changeWalkFloor.current = () => undefined;
+      lockWalkthrough.current = () => undefined;
     };
   }, [plan, placements, selectedFloor, saveId, quality]);
 
+  const currentWalkFloor = selectedFloor === 'all' ? walkFloor : selectedFloor;
+  const currentFloorName = plan.floors.find((floor) => floor.level === currentWalkFloor)?.name ?? 'Piano terra';
+
   return (
-    <div className="gallery-scene">
+    <div className="gallery-scene" data-view-mode={mode} data-pointer-locked={locked ? 'true' : 'false'}>
       <div ref={container} className="gallery-canvas" />
       {error && <div className="gallery-error">{error}</div>}
       {textureError && <div className="gallery-texture-error" role="alert">{textureError}</div>}
-      {!error && <><div className="scene-label"><Box size={16} /><span>{property.name}<small>{selectedFloor === 'all' ? `${plan.floors.length} piani · vista esplosa` : plan.floors.find((floor) => floor.level === selectedFloor)?.name} · pareti cutaway</small></span></div><div className="scene-controls"><button className="button" onClick={() => setView.current('perspective')}><Rotate3D size={16} /> Prospettiva</button><button className="button" onClick={() => setView.current('top')}><Focus size={16} /> Pianta</button></div><div className="scene-help">Trascina per ruotare · scroll per zoom · tasto destro per pan</div></>}
+      {!error && <>
+        <div className="scene-label"><Box size={16} /><span>{property.name}<small>{mode === 'first-person' ? `${currentFloorName} · visita in prima persona` : selectedFloor === 'all' ? `${plan.floors.length} piani · vista esplosa` : `${plan.floors.find((floor) => floor.level === selectedFloor)?.name} · pareti cutaway`}</small></span></div>
+        <div className="scene-controls">
+          {mode === 'orbit' ? <>
+            <button className="button" onClick={() => setView.current('perspective')}><Rotate3D size={16} /> Prospettiva</button>
+            <button className="button" onClick={() => setView.current('top')}><Focus size={16} /> Pianta</button>
+            <button className="button walkthrough-enter" aria-label="Entra in vista prima persona" aria-pressed="false" onClick={() => setWalkthrough.current(true)}><Footprints size={16} /> Prima persona</button>
+          </> : <button className="button" aria-label="Torna al render 3D" onClick={() => setWalkthrough.current(false)}><LogOut size={16} /> Torna al render</button>}
+        </div>
+        {mode === 'first-person' && selectedFloor === 'all' && <div className="walkthrough-floor-controls" aria-label="Piano della visita">{plan.floors.map((floor) => <button key={floor.id} className={`chip${walkFloor === floor.level ? ' active' : ''}`} aria-pressed={walkFloor === floor.level} onClick={() => changeWalkFloor.current(floor.level)}>{floor.name}</button>)}</div>}
+        {mode === 'first-person' && locked && <div className="walkthrough-crosshair" aria-hidden="true" />}
+        {mode === 'first-person' && !locked && <div className="walkthrough-overlay" role="status">
+          <MousePointer2 size={20} />
+          <div><strong>Pronto a visitare la galleria?</strong><span>Clicca per catturare il mouse. WASD o frecce per camminare, Shift per correre.</span>{lockError && <em>{lockError}</em>}</div>
+          <button className="button button-primary" onClick={() => lockWalkthrough.current()}>Clicca per camminare</button>
+          <button className="button walkthrough-exit" onClick={() => setWalkthrough.current(false)}>Esci</button>
+        </div>}
+        <div className="scene-help">{mode === 'first-person' ? locked ? `WASD / frecce per camminare · mouse per guardarti · Shift per correre${selectedFloor === 'all' ? ' · Pag Su/Giù per il piano' : ''} · Esc per uscire` : 'Clicca nella scena per camminare · Esc per tornare al render' : 'Trascina per ruotare · scroll per zoom · tasto destro per pan'}</div>
+      </>}
     </div>
   );
 }
