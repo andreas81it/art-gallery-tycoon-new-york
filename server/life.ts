@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { CityDestination } from '../shared/city.js';
 import type {
   Appointment, AppointmentKind, AppointmentSlot, AppointmentStatus, ConversationOption,
   ConversationReply, ConversationTurn, GalleryLife, LifeEvent, Relationship,
@@ -66,6 +67,9 @@ export function ensureLifeSchema(database: DatabaseSync): void {
       delegated_name TEXT,
       notes TEXT NOT NULL DEFAULT '',
       outcome TEXT,
+      destination_json TEXT,
+      travel_status TEXT NOT NULL DEFAULT 'not_requested',
+      arrived_at TEXT,
       created_week INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_appointments_week ON appointments(save_id, week, day, slot);
@@ -84,6 +88,15 @@ export function ensureLifeSchema(database: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_life_events_week ON life_events(save_id, week, day);
   `);
+  const columns = database.prepare('PRAGMA table_info(appointments)').all() as Row[];
+  const additions: [string, string][] = [
+    ['destination_json', 'TEXT'],
+    ['travel_status', "TEXT NOT NULL DEFAULT 'not_requested'"],
+    ['arrived_at', 'TEXT'],
+  ];
+  for (const [name, definition] of additions) {
+    if (!columns.some((column) => column.name === name)) database.exec(`ALTER TABLE appointments ADD COLUMN ${name} ${definition}`);
+  }
 }
 
 function clamp(value: number, minimum = 0, maximum = 100): number {
@@ -249,6 +262,9 @@ function mapAppointment(row: Row): Appointment {
     delegatedName: row.delegated_name === null ? null : String(row.delegated_name),
     notes: String(row.notes ?? ''),
     outcome: row.outcome === null ? null : String(row.outcome),
+    destination: row.destination_json ? JSON.parse(String(row.destination_json)) as CityDestination : null,
+    travelStatus: String(row.travel_status ?? 'not_requested') as Appointment['travelStatus'],
+    arrivedAt: row.arrived_at === null || row.arrived_at === undefined ? null : String(row.arrived_at),
     createdWeek: Number(row.created_week),
   };
 }
@@ -262,13 +278,14 @@ export function listAppointments(database: DatabaseSync, saveId: string, week: n
 export function createAppointment(database: DatabaseSync, saveId: string, input: {
   week: number; day: number; slot: AppointmentSlot; kind: AppointmentKind; title: string;
   npcKey?: string | null; npcName?: string; notes?: string; status?: AppointmentStatus; createdWeek: number;
+  destination?: CityDestination | null;
 }): Appointment {
   ensureLifeSchema(database);
   const id = randomUUID();
   database.prepare(`
-    INSERT INTO appointments (id, save_id, week, day, slot, kind, title, npc_key, npc_name, status, notes, created_week)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, saveId, input.week, input.day, input.slot, input.kind, input.title, input.npcKey ?? null, input.npcName ?? '', input.status ?? 'proposed', input.notes ?? '', input.createdWeek);
+    INSERT INTO appointments (id, save_id, week, day, slot, kind, title, npc_key, npc_name, status, notes, destination_json, created_week)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, saveId, input.week, input.day, input.slot, input.kind, input.title, input.npcKey ?? null, input.npcName ?? '', input.status ?? 'proposed', input.notes ?? '', input.destination ? JSON.stringify(input.destination) : null, input.createdWeek);
   return mapAppointment(database.prepare('SELECT * FROM appointments WHERE id = ?').get(id) as Row);
 }
 
@@ -289,6 +306,14 @@ export function rescheduleAppointment(database: DatabaseSync, saveId: string, ap
   const existing = database.prepare('SELECT * FROM appointments WHERE id = ? AND save_id = ?').get(appointmentId, saveId) as Row | undefined;
   if (!existing) return null;
   database.prepare('UPDATE appointments SET week = ?, day = ?, slot = ? WHERE id = ? AND save_id = ?').run(week, day, slot, appointmentId, saveId);
+  return mapAppointment(database.prepare('SELECT * FROM appointments WHERE id = ?').get(appointmentId) as Row);
+}
+
+export function updateAppointmentDestination(database: DatabaseSync, saveId: string, appointmentId: string, destination: CityDestination | null): Appointment | null {
+  const existing = database.prepare('SELECT * FROM appointments WHERE id = ? AND save_id = ?').get(appointmentId, saveId) as Row | undefined;
+  if (!existing) return null;
+  database.prepare("UPDATE appointments SET destination_json = ?, travel_status = 'not_requested', arrived_at = NULL WHERE id = ? AND save_id = ?")
+    .run(destination ? JSON.stringify(destination) : null, appointmentId, saveId);
   return mapAppointment(database.prepare('SELECT * FROM appointments WHERE id = ?').get(appointmentId) as Row);
 }
 

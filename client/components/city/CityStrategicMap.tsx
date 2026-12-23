@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { Map as MapLibreMap, Marker, NavigationControl } from 'maplibre-gl';
+import type { Feature, LineString } from 'geojson';
 import type { CityDestination, CityDistrictId, CityIndex } from '../../../shared/city';
+import type { CityTransportRoutePoint } from '../../../shared/transport';
 import { cityMapStyle } from '../../lib/city/map-style';
 import { cx } from '../../lib/format';
 
-export function CityStrategicMap({ index, districtId, destinations, selectedDestinationId, onDistrictSelect, onDestinationSelect }: {
+export function CityStrategicMap({ index, districtId, destinations, selectedDestinationId, routePoints, onDistrictSelect, onDestinationSelect }: {
   index: CityIndex;
   districtId: CityDistrictId | null;
   destinations: CityDestination[];
   selectedDestinationId: string | null;
+  routePoints: CityTransportRoutePoint[] | null;
   onDistrictSelect: (id: CityDistrictId) => void;
   onDestinationSelect: (id: string) => void;
 }) {
@@ -95,6 +98,34 @@ export function CityStrategicMap({ index, districtId, destinations, selectedDest
       destinationMarkers.current.set(destination.id, marker);
     });
   }, [destinations, ready, selectedDestinationId, onDestinationSelect]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const sourceId = 'city-active-route';
+    const layerId = 'city-active-route-line';
+    if (map.getLayer(layerId)) map.removeLayer(layerId);
+    if (map.getSource(sourceId)) map.removeSource(sourceId);
+    if (!routePoints || routePoints.length < 2) return;
+    const data: Feature<LineString> = {
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: routePoints.map((point) => [point.lon, point.lat]) },
+    };
+    map.addSource(sourceId, { type: 'geojson', data });
+    map.addLayer({
+      id: layerId,
+      type: 'line',
+      source: sourceId,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#b79a67', 'line-width': 4, 'line-opacity': 0.9 },
+    });
+    return () => {
+      if (mapRef.current !== map) return;
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+    };
+  }, [routePoints, ready]);
 
   useEffect(() => {
     const map = mapRef.current;

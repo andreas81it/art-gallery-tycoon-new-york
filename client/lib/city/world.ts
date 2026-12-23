@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { CityCameraMode, CityDestination, CityDistrictData, CityRenderStats } from '../../../shared/city';
+import type { CityTransportPosition, CityTransportTelemetry, CityTransportTrip } from '../../../shared/transport';
 import { VEHICLE_CATALOG_BY_KEY, type CityGarage, type CityVehiclePosition, type CityVehicleTelemetry } from '../../../shared/vehicle';
 import { disposeCityGeometry, generateCityGeometry, type CityGeometryResult, type CityQuality, type CityRenderBounds } from './city-geometry';
 import { RoadNetworkManager } from './road-network';
 import type { VehicleControlInput } from './vehicle-controller';
 import { VehicleManager, type VehicleTouchControl } from './vehicle-manager';
+import type { CityNavigation } from './navigation';
+import { TransportManager } from './transport-manager';
 
 export interface CityWorldOptions {
   container: HTMLElement;
@@ -18,6 +21,10 @@ export interface CityWorldOptions {
   onVehicleTelemetry?: (telemetry: CityVehicleTelemetry) => void;
   onVehiclePersist?: (vehicleId: string, position: CityVehiclePosition) => void;
   onVehicleNotice?: (message: string, tone?: 'success' | 'error') => void;
+  onTransportTelemetry?: (telemetry: CityTransportTelemetry) => void;
+  onTransportStart?: (trip: CityTransportTrip, position: CityTransportPosition) => void;
+  onTransportProgress?: (trip: CityTransportTrip, position: CityTransportPosition, progress: number) => void;
+  onTransportArrived?: (trip: CityTransportTrip, position: CityTransportPosition) => void;
 }
 
 interface CameraTween {
@@ -47,7 +54,9 @@ export class CityWorldManager {
   private readonly keys = new Set<string>();
   private readonly pendingKeys = new Set<string>();
   private readonly vehicles: VehicleManager;
+  private readonly transport: TransportManager;
   private readonly driveTarget = new THREE.Vector3();
+  private routeLine: THREE.Line | null = null;
   private audioContext: AudioContext | null = null;
   private frame = 0;
   private disposed = false;
@@ -122,6 +131,14 @@ export class CityWorldManager {
       onNotice: (message, tone) => options.onVehicleNotice?.(message, tone),
     });
     this.scene.add(this.vehicles.root);
+    this.transport = new TransportManager({
+      quality: options.quality,
+      onTelemetry: (telemetry) => options.onTransportTelemetry?.(telemetry),
+      onStart: (trip, position) => options.onTransportStart?.(trip, position),
+      onProgress: (trip, position, progress) => options.onTransportProgress?.(trip, position, progress),
+      onArrived: (trip, position) => options.onTransportArrived?.(trip, position),
+    });
+    this.scene.add(this.transport.root);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(options.container);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
@@ -137,6 +154,9 @@ export class CityWorldManager {
   }
 
   setDistrict(data: CityDistrictData, destinations: CityDestination[]): void {
+    this.setRoute(null);
+    this.transport.clear();
+    this.vehicles.root.visible = true;
     const next = generateCityGeometry(data, destinations, this.options.quality);
     if (this.geometry) disposeCityGeometry(this.geometry.group);
     this.clearLabel();
@@ -157,20 +177,73 @@ export class CityWorldManager {
     this.vehicles.setGarage(garage);
   }
 
+  setRoute(navigation: CityNavigation | null): void {
+    if (this.routeLine) {
+      this.routeLine.removeFromParent();
+      this.routeLine.geometry.dispose();
+      (this.routeLine.material as THREE.Material).dispose();
+      this.routeLine = null;
+    }
+    if (!navigation || navigation.points.length < 2) return;
+    const geometry = new THREE.BufferGeometry().setFromPoints(navigation.points.map((point) => new THREE.Vector3(point.x, 0.32, point.z)));
+    const material = new THREE.LineBasicMaterial({ color: '#f4d58a', depthTest: false, transparent: true, opacity: 0.96 });
+    this.routeLine = new THREE.Line(geometry, material);
+    this.routeLine.renderOrder = 12;
+    this.routeLine.frustumCulled = false;
+    this.scene.add(this.routeLine);
+  }
+
+  startTransport(trip: CityTransportTrip, navigation: CityNavigation): boolean {
+    if (this.vehicles.isDriving) {
+      this.options.onVehicleNotice?.('Esci dall’automobile prima di prenotare un altro trasporto.', 'error');
+      return false;
+    }
+    const active = this.vehicles.activeVehicle;
+    if (trip.mode === 'automatic' && !active) {
+      this.options.onVehicleNotice?.('Seleziona un’automobile attiva nel garage.', 'error');
+      return false;
+    }
+    this.transport.start(trip, navigation, active ? { catalogKey: active.catalogKey, color: active.color } : undefined);
+    this.vehicles.root.visible = trip.mode !== 'automatic';
+    this.keys.clear();
+    this.pendingKeys.clear();
+    this.mode = 'chase';
+    this.controls.enabled = false;
+    this.controls.autoRotate = false;
+    this.cameraTween = null;
+    this.options.onCameraChange?.(this.mode);
+    this.updateDrivingCamera(0.016, performance.now(), true);
+    return true;
+  }
+
+  skipTransport(): void {
+    this.transport.skip();
+  }
+
+  clearTransport(): void {
+    this.transport.clear();
+    this.vehicles.root.visible = true;
+    this.controls.enabled = true;
+    this.mode = 'free';
+    this.options.onCameraChange?.(this.mode);
+    this.applyCameraPreset(this.mode);
+  }
+
   setCameraMode(mode: CityCameraMode): void {
     const driving = this.vehicles.isDriving;
-    if (!driving && (mode === 'chase' || mode === 'cockpit')) {
+    const transporting = this.transport.active;
+    if (!driving && !transporting && (mode === 'chase' || mode === 'cockpit')) {
       this.options.onVehicleNotice?.('Entra in un veicolo per usare questa telecamera.', 'error');
       return;
     }
-    if (driving && (mode === 'free' || mode === 'isometric')) mode = 'chase';
+    if ((driving || transporting) && (mode === 'free' || mode === 'isometric')) mode = 'chase';
     this.mode = mode;
-    this.controls.enabled = !driving;
-    this.controls.autoRotate = !driving && mode === 'cinematic';
+    this.controls.enabled = !driving && !transporting;
+    this.controls.autoRotate = !driving && !transporting && mode === 'cinematic';
     this.controls.autoRotateSpeed = 0.42;
     this.controls.minPolarAngle = mode === 'top' ? 0 : mode === 'isometric' ? 0.22 : 0.04;
     this.controls.maxPolarAngle = mode === 'top' ? 0.22 : mode === 'cinematic' ? 1.3 : Math.PI / 2.04;
-    if (driving) {
+    if (driving || transporting) {
       this.cameraTween = null;
       this.updateDrivingCamera(0.016, performance.now());
     } else {
@@ -180,6 +253,10 @@ export class CityWorldManager {
   }
 
   enterActiveVehicle(): boolean {
+    if (this.transport.active) {
+      this.options.onVehicleNotice?.('Il trasferimento automatico è già in corso.', 'error');
+      return false;
+    }
     if (!this.vehicles.enter()) return false;
     this.keys.clear();
     this.pendingKeys.clear();
@@ -251,10 +328,11 @@ export class CityWorldManager {
   }
 
   private updateDrivingCamera(delta: number, time: number, immediate = false): void {
-    const position = this.vehicles.position;
+    const transporting = this.transport.active;
+    const position = transporting ? this.transport.position : this.vehicles.position;
     const vehicle = this.vehicles.activeVehicle;
-    if (!position || !vehicle) return;
-    const specs = VEHICLE_CATALOG_BY_KEY[vehicle.catalogKey];
+    const specs = transporting ? this.transport.specs : vehicle ? VEHICLE_CATALOG_BY_KEY[vehicle.catalogKey] : null;
+    if (!position || !specs) return;
     const center = new THREE.Vector3(position.x, 0.7, position.z);
     const forward = new THREE.Vector3(Math.sin(position.heading), 0, Math.cos(position.heading));
     const desired = new THREE.Vector3();
@@ -293,7 +371,7 @@ export class CityWorldManager {
     this.selectedId = destination?.id ?? null;
     this.updateMarkerColors();
     this.updateLabel(destination);
-    if (!destination || this.vehicles.isDriving) return;
+    if (!destination || this.vehicles.isDriving || this.transport.active) return;
     const target = new THREE.Vector3(destination.x, 0, destination.z);
     const offset = this.cameraOffset(this.mode, true);
     this.tweenCamera(target.clone().add(offset), target);
@@ -306,7 +384,7 @@ export class CityWorldManager {
   }
 
   zoom(factor: number): void {
-    if (this.vehicles.isDriving) return;
+    if (this.vehicles.isDriving || this.transport.active) return;
     const offset = this.camera.position.clone().sub(this.controls.target);
     const distance = clamp(offset.length() * factor, this.controls.minDistance, this.controls.maxDistance);
     offset.setLength(distance);
@@ -315,6 +393,7 @@ export class CityWorldManager {
   }
 
   resetView(): void {
+    if (this.transport.active) return;
     if (this.vehicles.isDriving) {
       this.resetVehicle();
       return;
@@ -347,7 +426,7 @@ export class CityWorldManager {
   }
 
   private applyCameraPreset(mode: CityCameraMode, immediate = false): void {
-    if (this.vehicles.isDriving) {
+    if (this.vehicles.isDriving || this.transport.active) {
       this.updateDrivingCamera(0.016, performance.now(), immediate);
       return;
     }
@@ -467,6 +546,14 @@ export class CityWorldManager {
     const key = event.key.toLowerCase();
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' '].includes(key)) this.pendingKeys.add(key);
     if (event.repeat && ['c', 'e', 'r', 'p', 'h'].includes(key)) return;
+    if (this.transport.active) {
+      this.pendingKeys.clear();
+      if (key === 'c') {
+        const next = DRIVING_CAMERA_MODES[(DRIVING_CAMERA_MODES.indexOf(this.mode) + 1) % DRIVING_CAMERA_MODES.length];
+        this.setCameraMode(next);
+      }
+      return;
+    }
     if (this.vehicles.isDriving) {
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) {
         this.keys.add(key);
@@ -514,7 +601,7 @@ export class CityWorldManager {
   };
 
   private moveCamera(delta: number): void {
-    if (this.vehicles.isDriving || this.mode === 'cinematic') return;
+    if (this.vehicles.isDriving || this.transport.active || this.mode === 'cinematic') return;
     const forward = this.controls.target.clone().sub(this.camera.position);
     forward.y = 0;
     if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
@@ -558,7 +645,8 @@ export class CityWorldManager {
     const delta = this.lastFrameAt ? Math.min(0.2, Math.max(0.001, (time - this.lastFrameAt) / 1000)) : 0.001;
     this.lastFrameAt = time;
     const driving = this.vehicles.isDriving;
-    if (this.cameraTween && !driving) {
+    const transporting = this.transport.active;
+    if (this.cameraTween && !driving && !transporting) {
       const progress = clamp((time - this.cameraTween.startedAt) / this.cameraTween.duration, 0, 1);
       const eased = 1 - (1 - progress) ** 3;
       this.camera.position.lerpVectors(this.cameraTween.fromPosition, this.cameraTween.toPosition, eased);
@@ -573,7 +661,8 @@ export class CityWorldManager {
       handbrake: this.keyActive(' '),
     };
     this.vehicles.update(delta, input, time);
-    if (driving) {
+    this.transport.update(delta, time);
+    if (this.vehicles.isDriving || this.transport.active) {
       this.updateDrivingCamera(delta, time);
     } else {
       this.moveCamera(delta);
@@ -600,6 +689,8 @@ export class CityWorldManager {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.controls.dispose();
     this.vehicles.dispose();
+    this.transport.dispose();
+    this.setRoute(null);
     if (this.audioContext) void this.audioContext.close();
     if (this.geometry) disposeCityGeometry(this.geometry.group);
     this.clearLabel();

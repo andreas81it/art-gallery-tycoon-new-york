@@ -30,6 +30,7 @@ export function mapSave(row: Row): SaveSummary {
     specialization: String(row.specialization),
     week: Number(row.week),
     gameDate: String(row.game_date),
+    cityTimeMinutes: Number(row.city_time_minutes ?? 540),
     cash: Number(row.cash),
     reputation: Number(row.reputation_commercial),
     settings: {

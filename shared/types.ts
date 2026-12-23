@@ -1,3 +1,5 @@
+import type { CityDestination } from './city.js';
+
 export type PageName = 'dashboard' | 'agenda' | 'people' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'exhibitions' | 'finance' | 'news' | 'settings';
 
 export interface SaveSummary {
@@ -10,6 +12,7 @@ export interface SaveSummary {
   specialization: string;
   week: number;
   gameDate: string;
+  cityTimeMinutes: number;
   cash: number;
   reputation: number;
   settings: { quality: 'high' | 'medium' | 'low'; soundtrackEnabled: boolean; soundtrackVolume: number };
@@ -563,6 +566,7 @@ export interface EventExperience {
 export type AppointmentKind = 'artist_meeting' | 'collector_visit' | 'private_viewing' | 'meeting' | 'negotiation' | 'studio_visit' | 'gallery_visit' | 'auction' | 'fair' | 'vernissage' | 'critic_meeting' | 'museum_visit';
 export type AppointmentStatus = 'proposed' | 'accepted' | 'declined' | 'delegated' | 'done' | 'expired';
 export type AppointmentSlot = 'morning' | 'afternoon' | 'evening';
+export type AppointmentTravelStatus = 'not_requested' | 'booked' | 'in_progress' | 'arrived';
 
 export interface Appointment {
   id: string;
@@ -578,6 +582,9 @@ export interface Appointment {
   delegatedName: string | null;
   notes: string;
   outcome: string | null;
+  destination: CityDestination | null;
+  travelStatus: AppointmentTravelStatus;
+  arrivedAt: string | null;
   createdWeek: number;
 }
 

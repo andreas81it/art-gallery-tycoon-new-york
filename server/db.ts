@@ -33,6 +33,7 @@ export function initializeSchema(database: DatabaseSync): void {
       seed TEXT NOT NULL,
       week INTEGER NOT NULL DEFAULT 0,
       game_date TEXT NOT NULL,
+      city_time_minutes INTEGER NOT NULL DEFAULT 540,
       cash REAL NOT NULL,
       reputation_commercial REAL NOT NULL,
       reputation_artistic REAL NOT NULL,
@@ -438,6 +439,7 @@ export function initializeSchema(database: DatabaseSync): void {
   ensureColumn(database, 'weekly_reports', 'events_count', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(database, 'weekly_reports', 'incidents_count', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(database, 'weekly_reports', 'restorations_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(database, 'saves', 'city_time_minutes', 'INTEGER NOT NULL DEFAULT 540');
 }
 
 function ensureColumn(database: DatabaseSync, table: string, name: string, definition: string): void {

@@ -1,16 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarPlus, Check, ChevronLeft, ChevronRight, Clock, UserCheck, X } from 'lucide-react';
+import { CalendarPlus, Check, ChevronLeft, ChevronRight, Clock, MapPin, Navigation, UserCheck, X } from 'lucide-react';
+import type { CityDestination } from '../../shared/city';
 import type { Appointment, AppointmentKind, AppointmentSlot, Employee, Relationship } from '../../shared/types';
 import { api } from '../lib/api';
 import type { GamePageProps } from '../lib/page';
 import { cx } from '../lib/format';
 import { APPOINTMENT_KIND_LABELS, APPOINTMENT_STATUS_LABELS, DAY_LABELS, DAY_SHORT, SLOT_HINTS, SLOT_LABELS } from '../lib/life';
 import { EmptyState, LoadingBlock, Modal } from './ui';
+import { AppointmentDestinationPicker } from './city/AppointmentDestinationPicker';
+import { requestCityTrip } from '../lib/city/trip-request';
 
 const SLOTS: AppointmentSlot[] = ['morning', 'afternoon', 'evening'];
 const KINDS = Object.keys(APPOINTMENT_KIND_LABELS) as AppointmentKind[];
+const TRAVEL_LABELS: Record<Appointment['travelStatus'], string> = {
+  not_requested: 'Trasporto non richiesto',
+  booked: 'Trasporto prenotato',
+  in_progress: 'Viaggio in corso',
+  arrived: 'Destinazione raggiunta',
+};
 
-export function AgendaPage({ dashboard, refresh, notify }: GamePageProps) {
+export function AgendaPage({ dashboard, refresh, notify, navigate }: GamePageProps) {
   const saveId = dashboard.save.id;
   const currentWeek = dashboard.save.week;
   const [week, setWeek] = useState(currentWeek);
@@ -21,8 +30,9 @@ export function AgendaPage({ dashboard, refresh, notify }: GamePageProps) {
   const [busy, setBusy] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [delegateTo, setDelegateTo] = useState('');
+  const [destinationDraft, setDestinationDraft] = useState<CityDestination | null>(null);
   const [reschedule, setReschedule] = useState({ day: 0, slot: 'morning' as AppointmentSlot, week: currentWeek });
-  const [form, setForm] = useState({ title: '', kind: 'meeting' as AppointmentKind, day: 0, slot: 'morning' as AppointmentSlot, npcKey: '', notes: '' });
+  const [form, setForm] = useState({ title: '', kind: 'meeting' as AppointmentKind, day: 0, slot: 'morning' as AppointmentSlot, npcKey: '', notes: '', destination: null as CityDestination | null });
 
   const load = useCallback(async () => {
     const [items, staffResponse, relationships] = await Promise.all([
@@ -60,6 +70,7 @@ export function AgendaPage({ dashboard, refresh, notify }: GamePageProps) {
 
   function openDetail(appointment: Appointment) {
     setSelected(appointment);
+    setDestinationDraft(appointment.destination);
     setDelegateTo('');
     setReschedule({ day: appointment.day, slot: appointment.slot, week: appointment.week });
   }
@@ -75,9 +86,10 @@ export function AgendaPage({ dashboard, refresh, notify }: GamePageProps) {
       npcKey: person?.npcKey ?? null,
       npcName: person?.npcName ?? '',
       notes: form.notes,
+      destination: form.destination,
     }), 'Appuntamento aggiunto all’agenda', false);
     setShowCreate(false);
-    setForm({ title: '', kind: 'meeting', day: 0, slot: 'morning', npcKey: '', notes: '' });
+    setForm({ title: '', kind: 'meeting', day: 0, slot: 'morning', npcKey: '', notes: '', destination: null });
   }
 
   const editable = selected && (selected.status === 'proposed' || selected.status === 'accepted' || selected.status === 'delegated');
@@ -107,6 +119,7 @@ export function AgendaPage({ dashboard, refresh, notify }: GamePageProps) {
             <label>Fascia oraria<select value={form.slot} onChange={(event) => setForm({ ...form, slot: event.target.value as AppointmentSlot })}>{SLOTS.map((slot) => <option key={slot} value={slot}>{SLOT_LABELS[slot]} · {SLOT_HINTS[slot]}</option>)}</select></label>
             <label>Note<input value={form.notes} maxLength={500} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Contesto, obiettivi, appunti" /></label>
           </div>
+          <div className="agenda-destination-field"><span className="eyebrow">SPOSTAMENTO · FACOLTATIVO</span><AppointmentDestinationPicker saveId={saveId} value={form.destination} disabled={busy} onChange={(destination) => setForm({ ...form, destination })} /></div>
           <div className="modal-actions">
             <button className="button button-ghost" onClick={() => setShowCreate(false)}>Annulla</button>
             <button className="button button-primary" disabled={busy || form.title.trim().length < 3} onClick={() => create()}>Salva in agenda · settimana {week}</button>
@@ -157,6 +170,16 @@ export function AgendaPage({ dashboard, refresh, notify }: GamePageProps) {
             {selected.notes && <p className="appointment-notes">{selected.notes}</p>}
             {selected.delegatedName && <p className="appointment-notes">Delegato a <strong>{selected.delegatedName}</strong>: la qualità del dipendente influenza l’esito.</p>}
             {selected.outcome && <div className="appointment-outcome"><span className="eyebrow">ESITO</span><p>{selected.outcome}</p></div>}
+
+            <div className="appointment-travel">
+              <span className="eyebrow">DESTINAZIONE E TRASPORTO</span>
+              {selected.destination ? <p className="appointment-destination-selected"><MapPin size={14} /><span><strong>{selected.destination.name}</strong><small>{selected.destination.address || selected.destination.kindLabel} · {selected.destination.districtId}</small></span></p> : <p>Nessun luogo cittadino associato. Puoi selezionarne uno qui sotto.</p>}
+              <span className={cx('status-badge', selected.travelStatus === 'arrived' && 'accepted')}>{TRAVEL_LABELS[selected.travelStatus]}</span>
+              {selected.status === 'accepted' && selected.destination && selected.travelStatus !== 'arrived' && <button className="button button-primary button-full" disabled={busy} onClick={() => { requestCityTrip({ appointmentId: selected.id, destination: selected.destination! }); setSelected(null); navigate('map'); }}><Navigation size={15} /> Pianifica il viaggio in città</button>}
+              {selected.travelStatus === 'arrived' && <p className="appointment-arrived-note"><Check size={14} /> Arrivo registrato. L’esito professionale resta collegato alla normale simulazione dell’appuntamento.</p>}
+            </div>
+
+            {(selected.status === 'proposed' || selected.status === 'accepted') && <div className="appointment-destination-edit"><AppointmentDestinationPicker saveId={saveId} value={destinationDraft} disabled={busy} onChange={setDestinationDraft} /><button className="button button-outline button-full" disabled={busy} onClick={() => run(() => api.updateAppointmentDestination(saveId, selected.id, destinationDraft), 'Destinazione dell’appuntamento aggiornata')}>Salva destinazione</button></div>}
 
             {editable && (
               <>
