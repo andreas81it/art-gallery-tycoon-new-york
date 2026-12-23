@@ -5,6 +5,7 @@ import type { EventExperience, EventSimulation } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { placementPosition, artworkRealSize } from '../lib/gallery-placement';
+import { animateCharacter, createCharacter, type CharacterRig } from '../lib/characters';
 import { LoadingBlock, Modal } from './ui';
 
 const PHASES = ['Arrivo degli ospiti', 'Visita alle opere', 'Aperitivo e buffet', 'Saluti e deflusso'];
@@ -12,6 +13,7 @@ const CURATOR_COLOR = '#c9a227';
 
 interface VisitorAgent {
   mesh: THREE.Group;
+  rig: CharacterRig;
   waypoints: THREE.Vector3[];
   speed: number;
   phase: number;
@@ -246,24 +248,12 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
     }
 
     const agents: VisitorAgent[] = simulation.visitors.map((visitor) => {
-      const group = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.18, 0.52, 10),
-        new THREE.MeshStandardMaterial({ color: visitor.color, roughness: 0.7 }),
-      );
-      body.position.y = 0.42;
-      body.castShadow = true;
-      group.add(body);
-      const head = new THREE.Mesh(
-        new THREE.SphereGeometry(0.12, 12, 12),
-        new THREE.MeshStandardMaterial({ color: '#e8c9a0', roughness: 0.8 }),
-      );
-      head.position.y = 0.82;
-      head.castShadow = true;
-      group.add(head);
+      const rig = createCharacter({ seed: visitor.id, role: 'visitor', primaryColor: visitor.color, detail: 'medium' });
+      const group = rig.group;
       floorGroup.add(group);
       return {
         mesh: group,
+        rig,
         waypoints: buildWaypoints(visitor, artworkPoints, entrance, exit, buffetPoint),
         speed: visitor.speed,
         phase: visitor.phase,
@@ -272,23 +262,14 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
     });
 
     const curatorAgents = Array.from({ length: simulation.curators }, (_, index) => {
-      const group = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.15, 0.2, 0.58, 10),
-        new THREE.MeshStandardMaterial({ color: CURATOR_COLOR, metalness: 0.35, roughness: 0.45, emissive: '#3a2f0a' }),
-      );
-      body.position.y = 0.45;
-      body.castShadow = true;
-      group.add(body);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 12), new THREE.MeshStandardMaterial({ color: '#e8c9a0' }));
-      head.position.y = 0.9;
-      group.add(head);
+      const rig = createCharacter({ seed: `curator-${index}`, role: 'curator', primaryColor: CURATOR_COLOR, detail: 'high' });
+      const group = rig.group;
       floorGroup.add(group);
       const ranked = simulation.report.artworks;
       const target = ranked.length > 0 ? artworkPoints.get(ranked[index % ranked.length].artworkId) : null;
       if (target) group.position.set(target.x + (index % 2 === 0 ? 0.9 : -0.9), 0, target.z + 1.4);
       else group.position.set(entrance.x + 1 + index * 0.6, 0, entrance.z);
-      return { mesh: group, phase: index * 0.7 };
+      return { mesh: group, rig, phase: index * 0.7 };
     });
 
     const center = new THREE.Vector3(0, 0, 0);
@@ -329,12 +310,14 @@ export function EventSimulationModal({ saveId, eventId, onClose }: { saveId: str
         const t = (cycle + agent.phase) % 1;
         samplePath(agent.waypoints, t, temp);
         agent.mesh.position.copy(temp);
-        agent.mesh.position.y = Math.abs(Math.sin(elapsed * 6 * agent.speed + agent.phase * 10)) * 0.045;
+        agent.rig.baseY = temp.y;
+        animateCharacter(agent.rig, elapsed * agent.speed + agent.phase * 10, true, 0.85);
         const ahead = agent.waypoints[Math.min(agent.waypoints.length - 1, Math.floor(t * (agent.waypoints.length - 1)) + 1)];
         if (ahead) agent.mesh.rotation.y = Math.atan2(ahead.x - temp.x, ahead.z - temp.z);
       }
       for (const curator of curatorAgents) {
         curator.mesh.rotation.y = Math.sin(elapsed * 0.6 + curator.phase) * 0.6;
+        animateCharacter(curator.rig, elapsed * 0.6 + curator.phase, false);
       }
       camera.position.set(center.x + Math.sin(angle) * radius, radius * 0.72, center.z + Math.cos(angle) * radius);
       camera.lookAt(center.x, 0.4, center.z);

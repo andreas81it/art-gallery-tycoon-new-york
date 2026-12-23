@@ -7,6 +7,7 @@ import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, Galle
 import { api } from '../lib/api';
 import { artworkRealSize, doorWidthFor, GALLERY_VERTICAL_SCALE, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
 import { moveWalkthrough, walkthroughObstaclesForFloor, walkthroughStaffObstacle, walkthroughStart, type WalkthroughObstacle } from '../lib/first-person';
+import { animateCharacter, createCharacter, type CharacterRig } from '../lib/characters';
 
 function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
@@ -369,6 +370,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     });
 
     const staffMembers = plan.staff ?? [];
+    const staffRigs: CharacterRig[] = [];
     const staffHeight = 1.8;
     const roleColor = (role: string): string => {
       const normalized = role.toLowerCase();
@@ -395,11 +397,15 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       }
       const roomGroup = room ? roomGroups.get(room.id) : undefined;
       if (!room || !roomGroup) return;
-      const person = new THREE.Group();
+      const rig = createCharacter({
+        seed: member.id,
+        role: normalized.includes('sicurezza') ? 'security' : normalized.includes('curatore') ? 'curator' : 'staff',
+        primaryColor: roleColor(member.role),
+        detail: 'high',
+      });
+      staffRigs.push(rig);
+      const person = rig.group;
       person.position.set(localX, 0, localZ);
-      const bodyHeight = staffHeight * 0.6;
-      addCylinder(person, staffHeight * 0.1, bodyHeight, roleColor(member.role), 0, bodyHeight / 2 + staffHeight * 0.2, 0);
-      addSphere(person, staffHeight * 0.11, '#e8c9a0', 0, staffHeight * 0.94, 0);
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.34, 0.46, 28),
         new THREE.MeshBasicMaterial({ color: roleColor(member.role), side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
@@ -646,6 +652,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
           camera.position.z = next.z;
         }
       }
+      for (const rig of staffRigs) animateCharacter(rig, clock.elapsedTime, false);
       renderer.render(scene, camera);
       animationFrame = requestAnimationFrame(animate);
     };
