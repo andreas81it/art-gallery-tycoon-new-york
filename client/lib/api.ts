@@ -13,6 +13,8 @@ import type {
   EventConfiguration,
   EventExperience,
   EventQuote,
+  Exhibition,
+  ExhibitionInput,
   GalleryEvent,
   GalleryInstallation,
   GalleryLife,
@@ -20,6 +22,8 @@ import type {
   InstallationDefinition,
   InstallationResponse,
   StaffResponse,
+  StudioProfile,
+  StudioVisitResult,
   NewGameInput,
   NewsEvent,
   Paginated,
@@ -40,6 +44,7 @@ export interface ArtworkDetail {
 export interface ArtistDetail {
   artist: Artist;
   artworks: Artwork[];
+  studio: StudioProfile;
   contractOffer: { feePerYear: number; feeByYears: { years: number; fee: number }[] } | null;
 }
 
@@ -113,6 +118,13 @@ export const api = {
   unlistAllArtworks: (saveId: string) => request<{ dashboard: DashboardData }>(`/api/saves/${saveId}/artworks/unlist-all`, { method: 'POST' }),
   artists: (saveId: string, parameters: Record<string, string | number | undefined>) => request<Paginated<Artist>>(`/api/saves/${saveId}/artists${query(parameters)}`),
   artist: (saveId: string, artistId: string) => request<ArtistDetail>(`/api/saves/${saveId}/artists/${artistId}`),
+  visitArtistStudio: (saveId: string, artistId: string) => request<StudioVisitResult>(`/api/saves/${saveId}/artists/${artistId}/studio-visit`, { method: 'POST' }),
+  buyPortfolioArtwork: (saveId: string, artistId: string, artworkId: string) => request<{ price: number; artwork: Artwork; studio: StudioProfile; dashboard: DashboardData }>(`/api/saves/${saveId}/artists/${artistId}/portfolio/${artworkId}/buy`, { method: 'POST' }),
+  exhibitions: (saveId: string) => request<Exhibition[]>(`/api/saves/${saveId}/exhibitions`),
+  createExhibition: (saveId: string, input: ExhibitionInput) => request<Exhibition>(`/api/saves/${saveId}/exhibitions`, { method: 'POST', body: input }),
+  updateExhibition: (saveId: string, exhibitionId: string, input: ExhibitionInput) => request<Exhibition>(`/api/saves/${saveId}/exhibitions/${exhibitionId}`, { method: 'PUT', body: input }),
+  deleteExhibition: (saveId: string, exhibitionId: string) => request<void>(`/api/saves/${saveId}/exhibitions/${exhibitionId}`, { method: 'DELETE' }),
+  openExhibition: (saveId: string, exhibitionId: string) => request<{ exhibition: Exhibition; dashboard: DashboardData }>(`/api/saves/${saveId}/exhibitions/${exhibitionId}/open`, { method: 'POST' }),
   signArtistContract: (saveId: string, artistId: string, years: number) => request<{ dashboard: DashboardData }>(`/api/saves/${saveId}/artists/${artistId}/contract`, { method: 'POST', body: { years } }),  auctions: (saveId: string, status = 'active') => request<Auction[]>(`/api/saves/${saveId}/auctions${query({ status })}`),
   bid: (saveId: string, auctionId: string, amount: number) => request<{ auction: Auction; outbid: boolean }>(`/api/saves/${saveId}/auctions/${auctionId}/bid`, { method: 'POST', body: { amount } }),
   staff: (saveId: string) => request<StaffResponse>(`/api/saves/${saveId}/staff`),

@@ -65,7 +65,7 @@ export function CatalogPage({ dashboard, openArtwork, refresh, notify }: GamePag
         {!artworks?.items.length && <EmptyState title={tab === 'collection' ? 'La collezione è vuota' : 'Nessuna opera trovata'} description={tab === 'collection' ? 'Acquista un’opera dal market desk o partecipa a un’asta.' : 'Modifica ricerca e filtri per esplora il catalogo.'} />}
       </>}
       {!loading && result && <Pagination page={result.page} totalPages={result.totalPages} onPage={setPage} />}
-      {selectedArtistId && <ArtistDetailModal saveId={saveId} artistId={selectedArtistId} cash={dashboard.save.cash} onClose={() => setSelectedArtistId(null)} onUpdated={refresh} notify={notify} openArtwork={(artworkId) => { setSelectedArtistId(null); openArtwork(artworkId); }} />}
+      {selectedArtistId && <ArtistDetailModal saveId={saveId} artistId={selectedArtistId} cash={dashboard.save.cash} week={dashboard.save.week} onClose={() => setSelectedArtistId(null)} onUpdated={refresh} notify={notify} openArtwork={(artworkId) => { setSelectedArtistId(null); openArtwork(artworkId); }} />}
     </div>
   );
 }

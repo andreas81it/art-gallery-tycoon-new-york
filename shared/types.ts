@@ -1,4 +1,4 @@
-export type PageName = 'dashboard' | 'agenda' | 'people' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'finance' | 'news' | 'settings';
+export type PageName = 'dashboard' | 'agenda' | 'people' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'exhibitions' | 'finance' | 'news' | 'settings';
 
 export interface SaveSummary {
   id: string;
@@ -623,4 +623,57 @@ export interface ConversationReply {
   effect: string;
   relationship: Relationship;
   appointment: Appointment | null;
+}
+
+export type ExhibitionStatus = 'draft' | 'open' | 'closed';
+export type ExhibitionPromotion = 'none' | 'local' | 'city' | 'international';
+export type ExhibitionLighting = 'natural' | 'focused' | 'dramatic';
+
+export interface Exhibition {
+  id: string;
+  playerPropertyId: string;
+  galleryName: string;
+  floorLevel: number;
+  title: string;
+  theme: string;
+  curatorialText: string;
+  startWeek: number;
+  endWeek: number;
+  durationWeeks: number;
+  status: ExhibitionStatus;
+  promotion: ExhibitionPromotion;
+  lighting: ExhibitionLighting;
+  openingCost: number;
+  totalVisitors: number;
+  totalSales: number;
+  totalRevenue: number;
+  reputationEffect: number;
+  createdWeek: number;
+  artworks: Artwork[];
+}
+
+export interface ExhibitionInput {
+  playerPropertyId: string;
+  floorLevel: number;
+  title: string;
+  theme: string;
+  curatorialText: string;
+  durationWeeks: number;
+  promotion: ExhibitionPromotion;
+  lighting: ExhibitionLighting;
+  artworkIds: string[];
+}
+
+export interface StudioProfile {
+  visits: number;
+  lastVisitWeek: number | null;
+  portfolio: Artwork[];
+}
+
+export interface StudioVisitResult {
+  week: number;
+  alreadyVisited: boolean;
+  message: string;
+  newArtworks: Artwork[];
+  portfolio: Artwork[];
 }

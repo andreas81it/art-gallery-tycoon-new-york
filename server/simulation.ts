@@ -11,6 +11,7 @@ import { getOperationalEffects, openHoursPerWeek, scheduleFromRow } from './oper
 import { completeScheduledEvents } from './events.js';
 import { insertNews, insertTransaction } from './ledger.js';
 import { recordCollectorSale, simulateGalleryLife } from './life.js';
+import { advanceExhibitions } from './exhibitions.js';
 
 export { insertNews, insertTransaction } from './ledger.js';
 
@@ -347,7 +348,7 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   const incidentPenalty = incidents.length * 0.55;
   let commercial = clamp(reputationCommercial + salesCount * 0.16 + effects.reputationBonus + eventReputation - incidentPenalty, 0, 100);
   let collectorReputation = clamp(Number(save.reputation_collectors) + salesCount * 0.22 + effects.reputationBonus * 0.5 + eventReputation * 0.7 - incidentPenalty, 0, 100);
-  const artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 + eventReputation * 0.6 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
+  let artisticReputation = clamp(Number(save.reputation_artistic) + effects.reputationBonus * 0.8 + eventReputation * 0.6 - incidents.filter((incident) => incident.type === 'damage').length * 0.2, 0, 100);
   const internationalReputation = clamp(Number(save.reputation_international) + eventPopularity * 0.5, 0, 100);
 
   const lifeSales = simulateGalleryLife(database, saveId, previousWeek, week, gameDate, { commercial, artistic: artisticReputation });
@@ -359,6 +360,24 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
     collectorReputation = clamp(collectorReputation + lifeSales.salesCount * 0.22, 0, 100);
     headlines.push(`Visite e trattative: ${lifeSales.salesCount} ${lifeSales.salesCount === 1 ? 'vendita diretta' : 'vendite dirette'} per ${money(lifeSales.salesRevenue)}`);
   }
+
+  const exhibitionResult = advanceExhibitions(database, saveId, week, gameDate);
+  visitorsCount += exhibitionResult.visitors;
+  if (exhibitionResult.visitors > 0) {
+    headlines.push(`Mostre curatoriali: ${exhibitionResult.visitors} visite`);
+  }
+  if (exhibitionResult.salesCount > 0) {
+    cash += exhibitionResult.salesRevenue;
+    salesRevenue = roundMoney(salesRevenue + exhibitionResult.salesRevenue);
+    salesCount += exhibitionResult.salesCount;
+    commercial = clamp(commercial + exhibitionResult.salesCount * 0.16, 0, 100);
+    headlines.push(`Vendite durante le mostre: ${money(exhibitionResult.salesRevenue)}`);
+  }
+  if (exhibitionResult.reputationEffect > 0) {
+    commercial = clamp(commercial + exhibitionResult.reputationEffect * 0.5, 0, 100);
+    artisticReputation = clamp(artisticReputation + exhibitionResult.reputationEffect, 0, 100);
+  }
+  collectorReputation = clamp(collectorReputation + exhibitionResult.salesCount * 0.22, 0, 100);
 
   if (salesCount > 0) {
     insertNews(

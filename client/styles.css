@@ -1164,3 +1164,84 @@ tbody tr:hover { background: #f5f1e9; }
 @media (max-width: 1100px) {
   .life-grid { grid-template-columns: 1fr; }
 }
+
+.modal-extra-wide { width: min(1180px, 100%); }
+.exhibitions-page { display: grid; gap: 16px; }
+.exhibitions-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 22px; border-top: 3px solid var(--gallery-accent); }
+.exhibitions-toolbar h3 { margin: 5px 0 7px; font-size: 18px; }
+.exhibitions-toolbar p { max-width: 780px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.exhibition-form-panel { padding: 20px 22px; }
+.exhibition-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.exhibition-curatorial-field { grid-column: 1 / -1; }
+.exhibition-curatorial-field textarea { min-height: 120px; resize: vertical; border: 1px solid #d6d1c5; border-radius: 2px; padding: 11px; background: #fffefa; color: var(--ink); font-size: 12px; line-height: 1.6; }
+.exhibition-choice-notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.exhibition-choice-notes p { margin: 0; padding: 10px 12px; background: var(--ivory); color: var(--muted); font-size: 11px; line-height: 1.55; }
+.exhibition-artwork-picker { padding-top: 16px; border-top: 1px solid var(--stone); }
+.exhibition-artwork-picker > header { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 12px; }
+.exhibition-artwork-picker h4 { margin: 4px 0 0; font-size: 14px; }
+.exhibition-artwork-picker > header > span { color: var(--muted); font-size: 10px; }
+.exhibition-artwork-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; max-height: 420px; overflow-y: auto; padding-right: 4px; }
+.exhibition-artwork-option { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--stone); background: #fffdf8; text-align: left; }
+.exhibition-artwork-option:hover:not(:disabled) { border-color: var(--gallery-accent); }
+.exhibition-artwork-option.selected { border-color: var(--gallery-accent); background: #fbf6ea; box-shadow: inset 3px 0 var(--gallery-accent); }
+.exhibition-artwork-option img { width: 64px; height: 64px; object-fit: cover; }
+.exhibition-artwork-option > span { display: grid; gap: 3px; min-width: 0; }
+.exhibition-artwork-option strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.exhibition-artwork-option small { color: var(--muted); font-size: 10px; }
+.exhibition-artwork-option em { color: var(--gold-dark); font-size: 9px; font-style: normal; }
+.exhibition-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
+.exhibition-card { display: grid; gap: 12px; align-content: start; padding: 19px; border-top: 3px solid var(--stone-dark); }
+.exhibition-card.draft { border-top-color: var(--gold); }
+.exhibition-card.open { border-top-color: var(--positive); }
+.exhibition-card.closed { border-top-color: var(--muted); }
+.exhibition-card > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.exhibition-card h3 { margin: 0; font-size: 21px; }
+.exhibition-theme { color: var(--gold-dark); font-size: 12px; font-weight: 600; }
+.exhibition-curatorial { display: -webkit-box; overflow: hidden; margin: 0; color: #5c6157; font-size: 11px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.exhibition-card-artworks { display: flex; align-items: center; gap: 7px; min-height: 68px; }
+.exhibition-card-artworks > div { width: 58px; height: 58px; overflow: hidden; border: 1px solid var(--stone); background: var(--ivory); }
+.exhibition-card-artworks img { width: 100%; height: 100%; object-fit: cover; }
+.exhibition-card-artworks > span { color: var(--muted); font-size: 11px; }
+.exhibition-card-details { display: flex; gap: 6px; flex-wrap: wrap; }
+.exhibition-card-details span { padding: 4px 7px; border: 1px solid var(--stone); color: var(--muted); font-size: 9px; }
+.exhibition-card-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 11px; background: var(--ivory); }
+.exhibition-card-metrics > div { display: grid; gap: 3px; }
+.exhibition-card-metrics span { color: var(--muted); font-size: 9px; text-transform: uppercase; }
+.exhibition-card-metrics strong { font-size: 13px; }
+.exhibition-card-week { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.exhibition-card > footer { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--stone); }
+.exhibition-card > footer .button-primary { margin-left: auto; }
+.status-badge.draft { border-color: var(--gold); color: var(--gold-dark); }
+.status-badge.open { border-color: var(--positive); color: var(--positive); }
+.status-badge.closed { border-color: var(--muted); color: var(--muted); }
+.exhibition-3d { display: grid; gap: 14px; }
+.exhibition-3d-intro { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: start; }
+.exhibition-3d-intro p { margin: 6px 0 0; color: #5c6157; font-size: 12px; line-height: 1.6; }
+.exhibition-3d-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.exhibition-3d-metrics span { display: grid; padding: 9px; background: var(--ivory); color: var(--muted); font-size: 9px; }
+.exhibition-3d-metrics strong { color: var(--ink); font-size: 15px; }
+.exhibition-floor-picker { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.exhibition-floor-picker > span { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--muted); font-size: 10px; }
+.exhibition-3d .gallery-scene { height: 600px; min-height: 480px; }
+.exhibition-3d-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.exhibition-3d-footer p { display: flex; align-items: flex-start; gap: 7px; max-width: 760px; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.exhibition-3d-footer svg { flex: 0 0 auto; }
+.artist-studio { display: grid; gap: 13px; margin: 20px 0; padding: 17px; border: 1px solid var(--gallery-accent); background: #fbf6ea; }
+.artist-studio-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.artist-studio-header h4 { margin: 4px 0 0; font-size: 16px; }
+.artist-studio > p { margin: 0; color: #5c6157; font-size: 11px; line-height: 1.6; }
+.studio-portfolio-grid { display: grid; gap: 9px; }
+.studio-portfolio-card { display: grid; grid-template-columns: 72px 1fr auto; gap: 12px; align-items: center; padding: 9px; border: 1px solid var(--stone); background: var(--paper); }
+.studio-portfolio-image { padding: 0; border: 0; background: var(--ivory); }
+.studio-portfolio-image img { width: 72px; height: 72px; object-fit: cover; }
+.studio-portfolio-card > div { display: grid; gap: 4px; min-width: 0; }
+.studio-portfolio-card strong { font-size: 12px; }
+.studio-portfolio-card small, .studio-portfolio-card span { color: var(--muted); font-size: 10px; line-height: 1.45; }
+
+@media (max-width: 900px) {
+  .exhibition-form-grid, .exhibition-choice-notes, .exhibition-3d-intro { grid-template-columns: 1fr; }
+  .exhibition-card-grid { grid-template-columns: 1fr; }
+  .studio-portfolio-card { grid-template-columns: 60px 1fr; }
+  .studio-portfolio-card > .button { grid-column: 1 / -1; }
+  .exhibition-3d .gallery-scene { min-height: 420px; height: 520px; }
+}

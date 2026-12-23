@@ -8,10 +8,11 @@ import { ArtworkImage } from './ArtworkImage';
 
 const SEX_LABELS: Record<string, string> = { F: 'Femmina', M: 'Maschio', X: 'Non binario' };
 
-export function ArtistDetailModal({ saveId, artistId, cash, onClose, onUpdated, openArtwork, notify }: {
+export function ArtistDetailModal({ saveId, artistId, cash, week, onClose, onUpdated, openArtwork, notify }: {
   saveId: string;
   artistId: string;
   cash: number;
+  week: number;
   onClose: () => void;
   onUpdated: () => Promise<void>;
   openArtwork: (artworkId: string) => void;
@@ -39,6 +40,34 @@ export function ArtistDetailModal({ saveId, artistId, cash, onClose, onUpdated, 
       await onUpdated();
     } catch (reason) {
       notify(reason instanceof Error ? reason.message : 'Contratto non riuscito', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function visitStudio() {
+    setBusy(true);
+    try {
+      const result = await api.visitArtistStudio(saveId, artistId);
+      notify(result.message);
+      setDetail(await api.artist(saveId, artistId));
+      await onUpdated();
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : 'Visita in studio non riuscita', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function buyFromPortfolio(artworkId: string) {
+    setBusy(true);
+    try {
+      const result = await api.buyPortfolioArtwork(saveId, artistId, artworkId);
+      notify(`Opera acquisita dal portfolio per ${formatMoney(result.price)}: ora è nella tua collezione.`);
+      setDetail(await api.artist(saveId, artistId));
+      await onUpdated();
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : 'Acquisto dal portfolio non riuscito', 'error');
     } finally {
       setBusy(false);
     }
@@ -88,6 +117,16 @@ export function ArtistDetailModal({ saveId, artistId, cash, onClose, onUpdated, 
         <div><span>Produttività</span><strong>{Math.round(artist.productivity)}</strong></div>
       </div>
       <div className="potential-bar" aria-label={`Potenziale ${Math.round(artist.potential)} su 100`}><span style={{ width: `${Math.min(100, Math.max(0, artist.potential))}%` }} /></div>
+
+      <section className="artist-studio">
+        <header className="artist-studio-header"><div><span className="eyebrow">RICERCA IN CORSO</span><h4>Studio & portfolio privato</h4></div><button className="button button-outline" disabled={busy || detail.studio.lastVisitWeek === week} onClick={() => void visitStudio()}>{detail.studio.lastVisitWeek === week ? 'Studio visitato questa settimana' : 'Visita lo studio'}</button></header>
+        <p>{detail.studio.visits === 0 ? 'Non hai ancora visitato lo studio. Una visita privata fa conoscere il processo creativo, rafforza la relazione e può rivelare nuovi lavori.' : `${detail.studio.visits} ${detail.studio.visits === 1 ? 'visita registrata' : 'visite registrate'} · ultimo incontro in settimana ${detail.studio.lastVisitWeek}. Puoi tornare in studio una volta per settimana.`}</p>
+        {detail.studio.portfolio.length === 0 ? <p className="panel-note">Il portfolio privato è vuoto: durante la prossima visita potranno essere presentati nuovi lavori disponibili solo per la tua galleria.</p> : <div className="studio-portfolio-grid">{detail.studio.portfolio.map((artwork) => <article key={artwork.id} className="studio-portfolio-card">
+          <button className="studio-portfolio-image" onClick={() => openArtwork(artwork.id)}><ArtworkImage saveId={saveId} artworkId={artwork.id} alt={artwork.title} loading="lazy" /></button>
+          <div><strong>{artwork.title}</strong><small>{artwork.year} · {artwork.technique}</small><span>Valore {formatMoney(artwork.currentValue)} · Portfolio {formatMoney(artwork.askingPrice ?? 0)}</span></div>
+          <button className="button button-primary button-small" disabled={busy || cash < (artwork.askingPrice ?? 0)} onClick={() => void buyFromPortfolio(artwork.id)}>Acquista dal portfolio</button>
+        </article>)}</div>}
+      </section>
 
       {artist.emerging && <section className="artist-contract">
         <h4><BadgeCheck size={16} /> Contratto di vendita in esclusiva</h4>
