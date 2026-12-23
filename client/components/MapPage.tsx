@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Building2, Check, Info, MapPin, Ruler, Sun, Warehouse } from 'lucide-react';
 import type { Property } from '../../shared/types';
 import type { GamePageProps } from '../lib/page';
@@ -7,7 +7,9 @@ import { cx, formatMoney } from '../lib/format';
 import { NewYorkMap } from './NewYorkMap';
 import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
 
-export function MapPage({ dashboard, onDashboard, notify }: GamePageProps) {
+const CityExperience = lazy(() => import('./city/CityExperience').then((module) => ({ default: module.CityExperience })));
+
+export function MapPage({ dashboard, onDashboard, notify, navigate }: GamePageProps) {
   const [properties, setProperties] = useState<Property[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -18,6 +20,7 @@ export function MapPage({ dashboard, onDashboard, notify }: GamePageProps) {
   const [pendingMode, setPendingMode] = useState<'purchase' | 'rent' | null>(null);
   const [busy, setBusy] = useState(false);
   const saveId = dashboard.save.id;
+  const [mode, setMode] = useState<'properties' | 'city'>('properties');
 
   const loadProperties = useCallback(async () => {
     setError('');
@@ -66,6 +69,11 @@ export function MapPage({ dashboard, onDashboard, notify }: GamePageProps) {
 
   return (
     <div className="map-page">
+      <div className="map-mode-tabs" role="tablist" aria-label="Sezioni della mappa">
+        <button role="tab" aria-selected={mode === 'properties'} className={cx(mode === 'properties' && 'active')} onClick={() => setMode('properties')}><Building2 size={16} /> Immobili</button>
+        <button role="tab" aria-selected={mode === 'city'} className={cx(mode === 'city' && 'active')} onClick={() => setMode('city')}><MapPin size={16} /> Città 3D · Fase 1</button>
+      </div>
+      {mode === 'properties' ? <>
       <div className="info-banner"><Info size={17} /><p><strong>Geografia reale, mercato simulato.</strong> Coordinate e cartografia provengono da OpenStreetMap; indirizzi civici, annunci, prezzi e disponibilità sono generati dal mondo di gioco.</p></div>
       <div className="map-filters"><div><label>Borough<select value={borough} onChange={(event) => { setBorough(event.target.value); setNeighborhood('all'); }}><option value="all">Tutti</option><option>Manhattan</option><option>Brooklyn</option><option>Queens</option></select></label><label>Quartiere<select value={neighborhood} onChange={(event) => setNeighborhood(event.target.value)}><option value="all">Tutti i quartieri</option>{neighborhoods.map((name) => <option key={name}>{name}</option>)}</select></label><label>Disponibilità<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tutti gli annunci</option><option value="available">Disponibili</option><option value="owned">Acquistati</option><option value="rented">Affittati</option></select></label></div><span>{filtered.length} immobili</span></div>
       {error && <div className="form-error">{error}</div>}
@@ -82,6 +90,7 @@ export function MapPage({ dashboard, onDashboard, notify }: GamePageProps) {
         </> : <EmptyState icon={<MapPin size={25} />} title="Seleziona un marker" description="Scegli un immobile dalla mappa o dall’elenco per vedere la scheda completa." />}</aside>
       </div>
       {selected && pendingMode && <ConfirmDialog title={pendingMode === 'purchase' ? 'Confermare l’acquisto?' : 'Firmare il contratto di affitto?'} description={<div className="acquisition-confirm"><strong>{selected.name}</strong><p>{selected.address}, {selected.neighborhood}</p><div><span>{pendingMode === 'purchase' ? 'Prezzo immobile' : 'Deposito cauzionale'}</span><strong>{formatMoney(pendingMode === 'purchase' ? selected.price : selected.deposit)}</strong></div>{pendingMode === 'rent' && <div><span>Primo canone</span><strong>{formatMoney(selected.monthlyRent)}</strong></div>}<div className="total"><span>Totale immediato</span><strong>{formatMoney(acquisitionCost)}</strong></div><div><span>Liquidità residua</span><strong>{formatMoney(dashboard.metrics.cash - acquisitionCost)}</strong></div><p>Gli oneri di gestione di {formatMoney(selected.monthlyCost)} mensili saranno addebitati ogni quattro settimane.</p></div>} confirmLabel={pendingMode === 'purchase' ? 'Conferma acquisto' : 'Conferma affitto'} busy={busy} onClose={() => setPendingMode(null)} onConfirm={acquire} />}
+      </> : <Suspense fallback={<LoadingBlock label="Caricamento del modulo città 3D" />}><CityExperience dashboard={dashboard} properties={properties} navigate={navigate} notify={notify} /></Suspense>}
     </div>
   );
 }

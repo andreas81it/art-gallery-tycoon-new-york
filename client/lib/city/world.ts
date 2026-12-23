@@ -1,0 +1,419 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { CityCameraMode, CityDestination, CityDistrictData, CityRenderStats } from '../../../shared/city';
+import { disposeCityGeometry, generateCityGeometry, type CityGeometryResult, type CityQuality, type CityRenderBounds } from './city-geometry';
+
+export interface CityWorldOptions {
+  container: HTMLElement;
+  quality: CityQuality;
+  onSelect: (destinationId: string | null) => void;
+  onStats: (stats: CityRenderStats) => void;
+  onCameraChange?: (mode: CityCameraMode) => void;
+  onError?: (message: string) => void;
+}
+
+interface CameraTween {
+  fromPosition: THREE.Vector3;
+  toPosition: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  toTarget: THREE.Vector3;
+  startedAt: number;
+  duration: number;
+}
+
+const CAMERA_MODES: CityCameraMode[] = ['top', 'isometric', 'free', 'cinematic'];
+
+export class CityWorldManager {
+  private readonly options: CityWorldOptions;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly skyTexture: THREE.CanvasTexture;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly controls: OrbitControls;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private readonly resizeObserver: ResizeObserver;
+  private readonly keys = new Set<string>();
+  private frame = 0;
+  private disposed = false;
+  private data: CityDistrictData | null = null;
+  private geometry: CityGeometryResult | null = null;
+  private destinations: CityDestination[] = [];
+  private bounds: CityRenderBounds | null = null;
+  private mode: CityCameraMode = 'isometric';
+  private selectedId: string | null = null;
+  private cameraTween: CameraTween | null = null;
+  private label: THREE.Sprite | null = null;
+  private pointerStart: { x: number; y: number } | null = null;
+  private lastStatsAt = 0;
+  private lastFrameAt = 0;
+
+  constructor(options: CityWorldOptions) {
+    this.options = options;
+    this.renderer = new THREE.WebGLRenderer({ antialias: options.quality !== 'low', powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, options.quality === 'high' ? 1.75 : options.quality === 'medium' ? 1.35 : 1));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.shadowMap.enabled = options.quality === 'high';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.className = 'city-webgl-canvas';
+    this.renderer.domElement.tabIndex = 0;
+    this.renderer.domElement.setAttribute('aria-label', 'Esplorazione tridimensionale del quartiere di New York');
+    options.container.appendChild(this.renderer.domElement);
+    this.skyTexture = createSkyTexture();
+    this.scene.background = this.skyTexture;
+    this.scene.fog = new THREE.Fog('#b7c4c7', 320, 1900);
+    this.camera = new THREE.PerspectiveCamera(47, 1, 0.5, 6500);
+    this.camera.position.set(260, 240, 260);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.075;
+    this.controls.screenSpacePanning = false;
+    this.controls.minDistance = 18;
+    this.controls.maxDistance = 1500;
+    this.controls.maxPolarAngle = Math.PI / 2.04;
+    this.controls.target.set(0, 0, 0);
+    this.controls.addEventListener('start', () => { this.cameraTween = null; });
+    const hemisphere = new THREE.HemisphereLight('#dce8ed', '#62644f', 1.22);
+    this.scene.add(hemisphere);
+    this.sun = new THREE.DirectionalLight('#fff0d2', 2.65);
+    this.sun.position.set(-360, 420, 240);
+    this.sun.castShadow = options.quality === 'high';
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.radius = 4;
+    this.sun.shadow.camera.left = -620;
+    this.sun.shadow.camera.right = 620;
+    this.sun.shadow.camera.top = 620;
+    this.sun.shadow.camera.bottom = -620;
+    this.sun.shadow.camera.near = 20;
+    this.sun.shadow.camera.far = 1500;
+    this.sun.shadow.bias = -0.00025;
+    this.scene.add(this.sun, this.sun.target);
+    const fill = new THREE.DirectionalLight('#9eb7c8', 0.34);
+    fill.position.set(300, 180, -400);
+    this.scene.add(fill);
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(options.container);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    this.resize();
+    this.applyCameraPreset('isometric', true);
+    this.animate(0);
+  }
+
+  setDistrict(data: CityDistrictData, destinations: CityDestination[]): void {
+    const next = generateCityGeometry(data, destinations, this.options.quality);
+    if (this.geometry) disposeCityGeometry(this.geometry.group);
+    this.clearLabel();
+    this.data = data;
+    this.destinations = destinations;
+    this.geometry = next;
+    this.bounds = next.bounds;
+    this.selectedId = null;
+    this.scene.add(next.group);
+    this.updateSun();
+    this.applyCameraPreset(this.mode, true);
+    this.emitStats();
+  }
+
+  setCameraMode(mode: CityCameraMode): void {
+    this.mode = mode;
+    this.controls.autoRotate = mode === 'cinematic';
+    this.controls.autoRotateSpeed = 0.42;
+    this.controls.minPolarAngle = mode === 'top' ? 0 : mode === 'isometric' ? 0.22 : 0.04;
+    this.controls.maxPolarAngle = mode === 'top' ? 0.22 : mode === 'cinematic' ? 1.3 : Math.PI / 2.04;
+    this.applyCameraPreset(mode);
+    this.options.onCameraChange?.(mode);
+  }
+
+  focusDestination(destination: CityDestination | null): void {
+    this.selectedId = destination?.id ?? null;
+    this.updateMarkerColors();
+    this.updateLabel(destination);
+    if (!destination) return;
+    const target = new THREE.Vector3(destination.x, 0, destination.z);
+    const offset = this.cameraOffset(this.mode, true);
+    this.tweenCamera(target.clone().add(offset), target);
+  }
+
+  clearSelection(): void {
+    this.selectedId = null;
+    this.updateMarkerColors();
+    this.clearLabel();
+  }
+
+  zoom(factor: number): void {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const distance = clamp(offset.length() * factor, this.controls.minDistance, this.controls.maxDistance);
+    offset.setLength(distance);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+  }
+
+  resetView(): void {
+    this.clearSelection();
+    this.options.onSelect(null);
+    this.applyCameraPreset(this.mode);
+  }
+
+  private updateSun(): void {
+    const target = this.districtTarget();
+    this.sun.target.position.copy(target);
+    this.sun.position.copy(target).add(new THREE.Vector3(-360, 420, 240));
+    this.sun.target.updateMatrixWorld();
+  }
+
+  private cameraOffset(mode: CityCameraMode, focused = false): THREE.Vector3 {
+    const scale = focused ? 0.42 : 1;
+    if (mode === 'top') return new THREE.Vector3(0, 470 * scale, 0.01);
+    if (mode === 'isometric') return new THREE.Vector3(210 * scale, 190 * scale, 210 * scale);
+    if (mode === 'free') return new THREE.Vector3(140 * scale, 105 * scale, 180 * scale);
+    return new THREE.Vector3(280 * scale, 160 * scale, 280 * scale);
+  }
+
+  private districtTarget(): THREE.Vector3 {
+    if (!this.bounds) return new THREE.Vector3(0, 0, 0);
+    return new THREE.Vector3((this.bounds.minX + this.bounds.maxX) / 2, 0, (this.bounds.minZ + this.bounds.maxZ) / 2);
+  }
+
+  private applyCameraPreset(mode: CityCameraMode, immediate = false): void {
+    const target = this.districtTarget();
+    const position = target.clone().add(this.cameraOffset(mode));
+    if (immediate) {
+      this.cameraTween = null;
+      this.camera.position.copy(position);
+      this.controls.target.copy(target);
+      this.camera.lookAt(target);
+      this.controls.update();
+    } else {
+      this.tweenCamera(position, target);
+    }
+  }
+
+  private tweenCamera(position: THREE.Vector3, target: THREE.Vector3): void {
+    this.cameraTween = {
+      fromPosition: this.camera.position.clone(),
+      toPosition: position,
+      fromTarget: this.controls.target.clone(),
+      toTarget: target,
+      startedAt: performance.now(),
+      duration: 850,
+    };
+  }
+
+  private updateMarkerColors(): void {
+    if (!this.geometry) return;
+    for (const mesh of this.geometry.markerMeshes) {
+      const ids = mesh.userData.destinationIds as string[];
+      ids.forEach((id, index) => {
+        const destination = this.destinations.find((item) => item.id === id);
+        const selected = id === this.selectedId;
+        const color = selected ? '#f5d78e' : destination?.kind === 'property' ? '#8fb39a' : mesh === this.geometry?.markerMeshes[0] ? '#c6a15b' : '#e2c77e';
+        mesh.setColorAt(index, new THREE.Color(color));
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private updateLabel(destination: CityDestination | null): void {
+    this.clearLabel();
+    if (!destination) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 160;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.fillStyle = 'rgba(24, 29, 26, 0.92)';
+    context.fillRect(8, 8, 624, 144);
+    context.strokeStyle = '#c6a15b';
+    context.lineWidth = 3;
+    context.strokeRect(8, 8, 624, 144);
+    context.fillStyle = '#f5efe2';
+    context.font = '600 32px sans-serif';
+    context.fillText(destination.name, 30, 65, 580);
+    context.fillStyle = '#c9b78f';
+    context.font = '20px sans-serif';
+    context.fillText(destination.kindLabel, 30, 112, 580);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
+    this.label = new THREE.Sprite(material);
+    this.label.position.set(destination.x, 14, destination.z);
+    this.label.scale.set(52, 13, 1);
+    this.label.renderOrder = 20;
+    this.scene.add(this.label);
+  }
+
+  private clearLabel(): void {
+    if (!this.label) return;
+    this.label.removeFromParent();
+    this.label.material.map?.dispose();
+    this.label.material.dispose();
+    this.label = null;
+  }
+
+  private onPointerDown = (event: PointerEvent): void => {
+    this.pointerStart = { x: event.clientX, y: event.clientY };
+    this.renderer.domElement.focus();
+  };
+
+  private onPointerUp = (event: PointerEvent): void => {
+    const start = this.pointerStart;
+    this.pointerStart = null;
+    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+    const destinationId = this.pickDestination(event);
+    this.options.onSelect(destinationId);
+  };
+
+  private onPointerMove = (event: PointerEvent): void => {
+    if (event.buttons !== 0) return;
+    this.renderer.domElement.style.cursor = this.pickDestination(event) ? 'pointer' : 'grab';
+  };
+
+  private pickDestination(event: PointerEvent): string | null {
+    if (!this.geometry) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.geometry.markerMeshes, false);
+    const hit = hits[0];
+    if (!hit || hit.instanceId === undefined) return null;
+    const ids = hit.object.userData.destinationIds as string[] | undefined;
+    return ids?.[hit.instanceId] ?? null;
+  }
+
+  private onContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.options.onError?.('Contesto WebGL interrotto. Ricarica la vista per riprendere l’esplorazione.');
+  };
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    const target = event.target as HTMLElement | null;
+    if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
+    const key = event.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) {
+      this.keys.add(key);
+      if (key.startsWith('arrow')) event.preventDefault();
+    }
+    if (key === 'c') {
+      const next = CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length];
+      this.setCameraMode(next);
+    }
+    if (key === 'r') this.resetView();
+    if (key === '+' || key === '=') this.zoom(0.82);
+    if (key === '-') this.zoom(1.22);
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    this.keys.delete(event.key.toLowerCase());
+  };
+
+  private moveCamera(delta: number): void {
+    if (this.keys.size === 0 || this.mode === 'cinematic') return;
+    const forward = this.controls.target.clone().sub(this.camera.position);
+    forward.y = 0;
+    if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
+    forward.normalize();
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+    const movement = new THREE.Vector3();
+    if (this.keys.has('w') || this.keys.has('arrowup')) movement.add(forward);
+    if (this.keys.has('s') || this.keys.has('arrowdown')) movement.sub(forward);
+    if (this.keys.has('d') || this.keys.has('arrowright')) movement.add(right);
+    if (this.keys.has('a') || this.keys.has('arrowleft')) movement.sub(right);
+    if (movement.lengthSq() === 0) return;
+    movement.normalize().multiplyScalar((this.keys.has('shift') ? 190 : 72) * delta);
+    this.camera.position.add(movement);
+    this.controls.target.add(movement);
+  }
+
+  private resize(): void {
+    const width = this.options.container.clientWidth;
+    const height = this.options.container.clientHeight;
+    if (!width || !height) return;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+  }
+
+  private emitStats(): void {
+    if (!this.data) return;
+    this.options.onStats({
+      buildings: this.data.counts.buildings,
+      roads: this.data.counts.roads,
+      destinations: this.destinations.length,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+    });
+  }
+
+  private animate = (time: number): void => {
+    if (this.disposed) return;
+    this.frame = requestAnimationFrame(this.animate);
+    const delta = this.lastFrameAt ? Math.min(0.05, Math.max(0.001, (time - this.lastFrameAt) / 1000)) : 0.001;
+    this.lastFrameAt = time;
+    if (this.cameraTween) {
+      const progress = clamp((time - this.cameraTween.startedAt) / this.cameraTween.duration, 0, 1);
+      const eased = 1 - (1 - progress) ** 3;
+      this.camera.position.lerpVectors(this.cameraTween.fromPosition, this.cameraTween.toPosition, eased);
+      this.controls.target.lerpVectors(this.cameraTween.fromTarget, this.cameraTween.toTarget, eased);
+      if (progress >= 1) this.cameraTween = null;
+    }
+    this.moveCamera(delta);
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    if (time - this.lastStatsAt > 1200) {
+      this.lastStatsAt = time;
+      this.emitStats();
+    }
+  };
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frame);
+    this.resizeObserver.disconnect();
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.controls.dispose();
+    if (this.geometry) disposeCityGeometry(this.geometry.group);
+    this.clearLabel();
+    this.scene.clear();
+    this.scene.background = null;
+    this.skyTexture.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
+
+function createSkyTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 512;
+  const context = canvas.getContext('2d')!;
+  const gradient = context.createLinearGradient(0, 0, 0, 512);
+  gradient.addColorStop(0, '#6f8fa8');
+  gradient.addColorStop(0.48, '#b7c8cd');
+  gradient.addColorStop(1, '#e5d8bd');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 32, 512);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}

@@ -1,0 +1,171 @@
+export const CITY_DISTRICT_IDS = ['chelsea', 'soho', 'tribeca'] as const;
+export type CityDistrictId = typeof CITY_DISTRICT_IDS[number];
+
+export type CityNode = [id: number, x: number, z: number, lon: number, lat: number];
+
+export interface CityRoad {
+  id: number;
+  name: string;
+  highway: string;
+  nodes: number[];
+  oneway: -1 | 0 | 1;
+  access: string;
+  lanes: number;
+  maxspeed: number | null;
+  service: string;
+  bridge: string;
+  tunnel: string;
+  layer: number;
+}
+
+export interface CityBuilding {
+  id: number;
+  nodes: number[];
+  kind: string;
+  name: string;
+  height: number;
+  levels: number;
+  roof: string;
+  material: string;
+  color: string;
+}
+
+export interface CityArea {
+  id: number;
+  kind: 'water' | 'park' | 'grass' | 'pitch';
+  name: string;
+  nodes: number[];
+}
+
+export interface CityPoi {
+  id: string;
+  name: string;
+  kind: string;
+  lon: number;
+  lat: number;
+  x: number;
+  z: number;
+  address: string;
+}
+
+export interface CityProjection {
+  referenceLon: number;
+  referenceLat: number;
+  metersPerDegreeLon: number;
+  metersPerDegreeLat: number;
+}
+
+export interface CityDistrictSource {
+  name: 'OpenStreetMap';
+  copyright: string;
+  license: 'ODbL 1.0';
+  service: string;
+  osmTimestamp: string | null;
+  generatedAt: string;
+  query: string;
+}
+
+export interface CityDistrictData {
+  version: 1;
+  id: CityDistrictId;
+  name: string;
+  bounds: [south: number, west: number, north: number, east: number];
+  center: [lon: number, lat: number];
+  projection: CityProjection;
+  source: CityDistrictSource;
+  counts: {
+    nodes: number;
+    roads: number;
+    buildings: number;
+    areas: number;
+    pois: number;
+  };
+  nodes: CityNode[];
+  roads: CityRoad[];
+  buildings: CityBuilding[];
+  areas: CityArea[];
+  pois: CityPoi[];
+}
+
+export interface CityDistrictSummary {
+  id: CityDistrictId;
+  name: string;
+  bounds: CityDistrictData['bounds'];
+  center: CityDistrictData['center'];
+  counts: CityDistrictData['counts'];
+  source: CityDistrictSource;
+  url: string;
+}
+
+export interface CityIndex {
+  version: 1;
+  generatedAt: string;
+  attribution: string;
+  districts: CityDistrictSummary[];
+}
+
+export type CityDestinationKind = 'property' | 'gallery' | 'museum' | 'theatre' | 'arts_centre' | 'artwork' | 'attraction' | 'shop' | 'other';
+
+export interface CityDestination {
+  id: string;
+  districtId: CityDistrictId;
+  name: string;
+  kind: CityDestinationKind;
+  kindLabel: string;
+  lon: number;
+  lat: number;
+  x: number;
+  z: number;
+  address: string;
+  description: string;
+  simulated: boolean;
+  entityId?: string;
+  status?: string;
+}
+
+export type CityCameraMode = 'top' | 'isometric' | 'free' | 'cinematic';
+
+export interface CityRenderStats {
+  buildings: number;
+  roads: number;
+  destinations: number;
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+}
+
+export interface CityPoint {
+  x: number;
+  z: number;
+}
+
+export function projectCityPoint(lon: number, lat: number, projection: CityProjection): CityPoint {
+  return {
+    x: (lon - projection.referenceLon) * projection.metersPerDegreeLon,
+    z: (projection.referenceLat - lat) * projection.metersPerDegreeLat,
+  };
+}
+
+export function cityDistrictContains(district: Pick<CityDistrictData, 'bounds'>, lon: number, lat: number, margin = 0): boolean {
+  const [south, west, north, east] = district.bounds;
+  return lat >= south - margin && lat <= north + margin && lon >= west - margin && lon <= east + margin;
+}
+
+export const CITY_CAMERA_LABELS: Record<CityCameraMode, string> = {
+  top: 'Dall’alto',
+  isometric: 'Isometrica',
+  free: 'Libera',
+  cinematic: 'Cinematografica',
+};
+
+export const CITY_DESTINATION_LABELS: Record<CityDestinationKind, string> = {
+  property: 'Immobile / galleria',
+  gallery: 'Galleria d’arte',
+  museum: 'Museo',
+  theatre: 'Teatro',
+  arts_centre: 'Centro arti',
+  artwork: 'Opera pubblica',
+  attraction: 'Luogo culturale',
+  shop: 'Spazio d’arte',
+  other: 'Destinazione',
+};

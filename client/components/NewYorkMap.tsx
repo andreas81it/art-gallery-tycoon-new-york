@@ -19,7 +19,6 @@ export function NewYorkMap({ properties, selectedId, onSelect }: {
   const mapRef = useRef<MapLibreMap | null>(null);
   const markers = useRef(new Map<string, MarkerEntry>());
   const [ready, setReady] = useState(false);
-  const [tileWarning, setTileWarning] = useState(false);
 
   const layoutMarkers = useCallback(() => {
     const map = mapRef.current;
@@ -59,7 +58,6 @@ export function NewYorkMap({ properties, selectedId, onSelect }: {
     mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     map.on('styledata', () => setReady(true));
-    map.on('error', () => setTileWarning(true));
     map.on('moveend', layoutMarkers);
     return () => {
       map.off('moveend', layoutMarkers);
@@ -127,10 +125,9 @@ export function NewYorkMap({ properties, selectedId, onSelect }: {
   return (
     <div className="map-canvas-wrap">
       <div ref={container} className="map-canvas" aria-label="Mappa interattiva reale di New York" />
-      <div className="map-source-badge"><span className="status-dot" /> OSM · VETTORE LOCALE + TILE LIVE</div>
+      <div className="map-source-badge"><span className="status-dot" /> OSM · VETTORE LOCALE OFFLINE</div>
       <button className="map-locate button" onClick={() => mapRef.current?.flyTo({ center: [-73.965, 40.735], zoom: 11, duration: 700 })}><LocateFixed size={16} /> New York</button>
       <div className="map-legend"><span><i className="legend-available" /> Disponibile</span><span><i className="legend-owned" /> Tua sede</span></div>
-      {tileWarning && <div className="map-warning">Le tile live non sono raggiungibili: è visibile l’estratto vettoriale OSM locale, con geografia reale e marker interattivi.</div>}
     </div>
   );
 }
