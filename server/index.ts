@@ -32,7 +32,7 @@ import { contractFeePerYear, getActiveContract, mapContract } from './artists.js
 import {
   APPOINTMENT_KIND_LABELS, APPOINTMENT_SLOTS, createAppointment, ensureInitialRelationships, ensureLifeSchema,
   getConversation, getGalleryLife, listAppointments, listRelationships, replyConversation,
-  rescheduleAppointment, updateAppointmentStatus, visitArtistStudio, recordArtistAcquisition,
+  rescheduleAppointment, updateAppointmentStatus, updateAppointmentDestination, visitArtistStudio, recordArtistAcquisition,
 } from './life.js';
 import {
   createExhibition, deleteExhibition, ensureExhibitionSchema, exhibitionArtworkRows, listExhibitionRows,
@@ -42,6 +42,7 @@ import { buyStudioArtwork, ensureStudioSchema, getStudioPortfolioRows, getStudio
 import { ensureActiveAuctions } from './auctions.js';
 import { ensureProductionSchema } from './production.js';
 import { GarageError, getGarage, purchaseVehicle, saveVehiclePosition, setActiveVehicle } from './garage.js';
+import { createTransportTrip, ensureTransportSchema, getActiveTransport, parseTransportDestination, TransportError, updateTransportTrip } from './transport.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -202,6 +203,7 @@ function throwCuratorialError(error: unknown): never {
 export function createApp(database: DatabaseSync) {
   const app = express();
   ensureLifeSchema(database);
+  ensureTransportSchema(database);
   ensureStudioSchema(database);
   ensureExhibitionSchema(database);
   ensureProductionSchema(database);
@@ -1029,6 +1031,7 @@ export function createApp(database: DatabaseSync) {
         npcKey: request.body?.npcKey ? String(request.body.npcKey) : null,
         npcName: String(request.body?.npcName ?? '').slice(0, 120),
         notes: String(request.body?.notes ?? '').slice(0, 500),
+        destination: request.body?.destination ? parseTransportDestination(request.body.destination) : null,
         status: 'accepted',
         createdWeek: currentWeek,
       });
@@ -1074,6 +1077,22 @@ export function createApp(database: DatabaseSync) {
         validSlot(request.body?.slot),
       );
       return updated!;
+    });
+    response.json(appointment);
+  });
+
+  app.post('/api/saves/:saveId/appointments/:appointmentId/destination', (request, response) => {
+    const saveId = request.params.saveId;
+    const appointmentId = request.params.appointmentId;
+    const appointment = transaction(database, () => {
+      requireSave(database, saveId);
+      const existing = database.prepare('SELECT * FROM appointments WHERE id = ? AND save_id = ?').get(appointmentId, saveId) as Row | undefined;
+      if (!existing) throw new ApiError(404, 'Appuntamento non trovato');
+      if (!['proposed', 'accepted'].includes(String(existing.status))) throw new ApiError(409, 'Questo appuntamento non può essere modificato');
+      const activeTrip = database.prepare("SELECT id FROM city_transports WHERE save_id = ? AND appointment_id = ? AND status IN ('waiting','in_progress')").get(saveId, appointmentId) as Row | undefined;
+      if (activeTrip) throw new ApiError(409, 'Annulla il viaggio in corso prima di cambiare destinazione');
+      const destination = request.body?.destination ? parseTransportDestination(request.body.destination) : null;
+      return updateAppointmentDestination(database, saveId, appointmentId, destination)!;
     });
     response.json(appointment);
   });
@@ -1235,6 +1254,24 @@ export function createApp(database: DatabaseSync) {
     response.json(saveVehiclePosition(database, request.params.saveId, request.params.vehicleId, request.body ?? {}));
   });
 
+  app.get('/api/saves/:saveId/transport/active', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getActiveTransport(database, request.params.saveId));
+  });
+
+  app.post('/api/saves/:saveId/transport/trips', (request, response) => {
+    const saveId = request.params.saveId;
+    const trip = createTransportTrip(database, saveId, request.body ?? {});
+    response.status(201).json({ trip, dashboard: getDashboard(database, saveId) });
+  });
+
+  app.patch('/api/saves/:saveId/transport/trips/:tripId', (request, response) => {
+    const saveId = request.params.saveId;
+    const trip = updateTransportTrip(database, saveId, request.params.tripId, request.body ?? {});
+    const dashboard = String(request.body?.action ?? '') === 'progress' ? undefined : getDashboard(database, saveId);
+    response.json({ trip, dashboard });
+  });
+
   app.post('/api/saves/:saveId/simulate', (request, response) => {
     const saveId = request.params.saveId;
     requireSave(database, saveId);
@@ -1271,7 +1308,7 @@ export function createApp(database: DatabaseSync) {
       'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artwork_placements', 'employees', 'gallery_installations',
       'gallery_events', 'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
       'news', 'weekly_reports', 'market_indices', 'relationships', 'appointments', 'life_events',
-      'exhibitions', 'exhibition_artworks', 'artist_studio_visits', 'artist_production', 'city_vehicles',
+      'exhibitions', 'exhibition_artworks', 'artist_studio_visits', 'artist_production', 'city_vehicles', 'city_transports',
     ];
     const data: Record<string, unknown> = { save };
     for (const table of tables) {
@@ -1298,7 +1335,7 @@ export function createApp(database: DatabaseSync) {
   }
 
   app.use((error: Error, _request: Request, response: Response, _next: NextFunction) => {
-    if (error instanceof ApiError || error instanceof GarageError) {
+    if (error instanceof ApiError || error instanceof GarageError || error instanceof TransportError) {
       response.status(error.status).json({ error: error.message });
       return;
     }

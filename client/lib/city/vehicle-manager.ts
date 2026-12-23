@@ -85,6 +85,17 @@ export class VehicleManager {
     const nextId = garage.activeVehicleId;
     if (previousId === nextId && this.model) {
       this.vehicle = garage.vehicles.find((vehicle) => vehicle.id === nextId) ?? null;
+      const moved = this.vehicle && this.motion && !this.driving && (
+        this.vehicle.districtId !== this.data?.id
+        || Math.hypot(this.vehicle.x - this.motion.x, this.vehicle.z - this.motion.z) > 0.05
+        || Math.abs(this.vehicle.heading - this.motion.heading) > 0.001
+      );
+      if (moved) {
+        this.removeModel();
+        this.motion = null;
+        this.specs = null;
+        this.syncVehicle(true);
+      }
       return;
     }
     this.flush();

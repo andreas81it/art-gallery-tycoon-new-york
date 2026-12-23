@@ -149,11 +149,31 @@ export class RoutePlanner {
     return { nodes, edges, distance, durationSeconds, startNode, endNode };
   }
 
+  nearestAccessNode(point: CityPoint, options: RouteOptions = {}): CityRoadNode | null {
+    const resolved: Required<RouteOptions> = { mode: options.mode ?? 'driving', allowRestricted: options.allowRestricted ?? false };
+    return this.network.nearestNode(point, (node) => this.network.getIncident(node.id).some((edge) => this.allowed(edge, resolved)));
+  }
+
   findRouteBetweenPoints(start: CityPoint, end: CityPoint, options: RouteOptions = {}): CityRoute | null {
-    const startNode = this.network.nearestNode(start);
-    const endNode = this.network.nearestNode(end);
-    if (!startNode || !endNode) return null;
-    return this.findRoute(startNode.id, endNode.id, options);
+    const resolved: Required<RouteOptions> = { mode: options.mode ?? 'driving', allowRestricted: options.allowRestricted ?? false };
+    const starts = this.network.nearestNodes(start, 8, (node) => this.network.getEdges(node.id).some((edge) => this.allowed(edge, resolved)));
+    const ends = this.network.nearestNodes(end, 8, (node) => this.network.getIncident(node.id).some((edge) => edge.to === node.id && this.allowed(edge, resolved)));
+    const directDistance = Math.hypot(start.x - end.x, start.z - end.z);
+    let best: CityRoute | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const startNode of starts) {
+      for (const endNode of ends) {
+        const route = this.findRoute(startNode.id, endNode.id, options);
+        if (!route || (route.distance === 0 && directDistance > 20)) continue;
+        const access = Math.hypot(startNode.x - start.x, startNode.z - start.z) + Math.hypot(endNode.x - end.x, endNode.z - end.z);
+        const score = route.distance + access * 0.35;
+        if (score < bestScore) {
+          best = route;
+          bestScore = score;
+        }
+      }
+    }
+    return best;
   }
 
   private heuristic(id: number, end: CityRoadNode): number {

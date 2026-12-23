@@ -407,7 +407,7 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
   }
 
   database.prepare(`
-    UPDATE saves SET week = ?, game_date = ?, cash = ?, reputation_commercial = ?,
+    UPDATE saves SET week = ?, game_date = ?, city_time_minutes = 540, cash = ?, reputation_commercial = ?,
       reputation_collectors = ?, reputation_artistic = ?, reputation_international = ?, updated_at = ? WHERE id = ?
   `).run(week, gameDate, roundMoney(cash), roundMoney(commercial), roundMoney(collectorReputation), roundMoney(artisticReputation), roundMoney(internationalReputation), new Date().toISOString(), saveId);
 

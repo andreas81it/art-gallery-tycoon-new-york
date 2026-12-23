@@ -36,6 +36,8 @@ import type {
   ValuationPoint,
 } from '../../shared/types';
 import type { CityGarage, CityVehiclePosition, VehicleCatalogKey } from '../../shared/vehicle';
+import type { CityDestination } from '../../shared/city';
+import type { CityTransportPosition, CityTransportRoutePoint, CityTransportTrip, TransportMode } from '../../shared/transport';
 
 export interface ArtworkDetail {
   artwork: Artwork;
@@ -74,6 +76,19 @@ export interface ConservationMutation {
 export interface GarageMutation {
   garage: CityGarage;
   dashboard: DashboardData;
+}
+
+export interface TransportMutation {
+  trip: CityTransportTrip;
+  dashboard?: DashboardData;
+}
+
+export interface TransportTripInput {
+  mode: TransportMode;
+  origin: CityDestination;
+  destination: CityDestination;
+  route: CityTransportRoutePoint[];
+  appointmentId: string | null;
 }
 
 export interface RecoveryMutation extends ConservationMutation {
@@ -115,6 +130,9 @@ export const api = {
   purchaseVehicle: (saveId: string, catalogKey: VehicleCatalogKey, color: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/purchase`, { method: 'POST', body: { catalogKey, color } }),
   activateVehicle: (saveId: string, vehicleId: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/${vehicleId}/active`, { method: 'POST' }),
   saveVehiclePosition: (saveId: string, vehicleId: string, position: CityVehiclePosition) => request<CityGarage>(`/api/saves/${saveId}/garage/${vehicleId}/position`, { method: 'PATCH', body: position }),
+  activeTransport: (saveId: string) => request<CityTransportTrip | null>(`/api/saves/${saveId}/transport/active`),
+  createTransport: (saveId: string, input: TransportTripInput) => request<TransportMutation & { dashboard: DashboardData }>(`/api/saves/${saveId}/transport/trips`, { method: 'POST', body: input }),
+  updateTransport: (saveId: string, tripId: string, input: { action: 'start' | 'progress' | 'complete' | 'cancel'; position?: CityTransportPosition; progress?: number }) => request<TransportMutation>(`/api/saves/${saveId}/transport/trips/${tripId}`, { method: 'PATCH', body: input }),
   properties: (saveId: string) => request<Property[]>(`/api/saves/${saveId}/properties`),
   acquireProperty: (saveId: string, propertyId: string, mode: 'purchase' | 'rent') => request<DashboardData>(`/api/saves/${saveId}/properties/${propertyId}/acquire`, { method: 'POST', body: { mode } }),
   galleryPlan: (saveId: string, playerPropertyId: string) => request<GalleryPlan>(`/api/saves/${saveId}/properties/${playerPropertyId}/plan`),
@@ -155,7 +173,8 @@ export const api = {
   eventExperience: (saveId: string, eventId: string) => request<EventExperience>(`/api/saves/${saveId}/events/${eventId}/experience`),
   life: (saveId: string) => request<GalleryLife>(`/api/saves/${saveId}/life`),
   appointments: (saveId: string, week: number) => request<Appointment[]>(`/api/saves/${saveId}/appointments${query({ week })}`),
-  createAppointment: (saveId: string, input: { week: number; day: number; slot: AppointmentSlot; kind: AppointmentKind; title: string; npcKey?: string | null; npcName?: string; notes?: string }) => request<Appointment>(`/api/saves/${saveId}/appointments`, { method: 'POST', body: input }),
+  createAppointment: (saveId: string, input: { week: number; day: number; slot: AppointmentSlot; kind: AppointmentKind; title: string; npcKey?: string | null; npcName?: string; notes?: string; destination?: CityDestination | null }) => request<Appointment>(`/api/saves/${saveId}/appointments`, { method: 'POST', body: input }),
+  updateAppointmentDestination: (saveId: string, appointmentId: string, destination: CityDestination | null) => request<Appointment>(`/api/saves/${saveId}/appointments/${appointmentId}/destination`, { method: 'POST', body: { destination } }),
   updateAppointmentStatus: (saveId: string, appointmentId: string, status: AppointmentStatus, delegatedTo?: string) => request<Appointment>(`/api/saves/${saveId}/appointments/${appointmentId}/status`, { method: 'POST', body: { status, delegatedTo } }),
   rescheduleAppointment: (saveId: string, appointmentId: string, input: { week: number; day: number; slot: AppointmentSlot }) => request<Appointment>(`/api/saves/${saveId}/appointments/${appointmentId}/reschedule`, { method: 'POST', body: input }),
   relationships: (saveId: string) => request<Relationship[]>(`/api/saves/${saveId}/relationships`),
