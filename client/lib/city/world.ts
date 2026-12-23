@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { CityCameraMode, CityDestination, CityDistrictData, CityRenderStats } from '../../../shared/city';
+import type { CityDynamicObstacle, CityLifeContext, CityLifeTelemetry } from '../../../shared/city-life';
 import type { CityTransportPosition, CityTransportTelemetry, CityTransportTrip } from '../../../shared/transport';
 import { VEHICLE_CATALOG_BY_KEY, type CityGarage, type CityVehiclePosition, type CityVehicleTelemetry } from '../../../shared/vehicle';
 import { disposeCityGeometry, generateCityGeometry, type CityGeometryResult, type CityQuality, type CityRenderBounds } from './city-geometry';
@@ -10,10 +11,15 @@ import type { VehicleControlInput } from './vehicle-controller';
 import { VehicleManager, type VehicleTouchControl } from './vehicle-manager';
 import type { CityNavigation } from './navigation';
 import { TransportManager } from './transport-manager';
+import { CityLifeManager } from './city-life-manager';
 
 export interface CityWorldOptions {
   container: HTMLElement;
   quality: CityQuality;
+  lifeContext: CityLifeContext;
+  initialCityMinutes: number;
+  onLifeTelemetry?: (telemetry: CityLifeTelemetry) => void;
+  onCityClockPersist?: (deltaMinutes: number) => Promise<boolean>;
   onSelect: (destinationId: string | null) => void;
   onStats: (stats: CityRenderStats) => void;
   onCameraChange?: (mode: CityCameraMode) => void;
@@ -46,6 +52,9 @@ export class CityWorldManager {
   private readonly skyTexture: THREE.CanvasTexture;
   private readonly environmentTarget: THREE.WebGLRenderTarget;
   private readonly sun: THREE.DirectionalLight;
+  private readonly hemisphere: THREE.HemisphereLight;
+  private readonly fill: THREE.DirectionalLight;
+  private readonly life: CityLifeManager;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
   private readonly raycaster = new THREE.Raycaster();
@@ -106,8 +115,8 @@ export class CityWorldManager {
     this.controls.maxPolarAngle = Math.PI / 2.04;
     this.controls.target.set(0, 0, 0);
     this.controls.addEventListener('start', () => { this.cameraTween = null; });
-    const hemisphere = new THREE.HemisphereLight('#dce8ed', '#62644f', 1.22);
-    this.scene.add(hemisphere);
+    this.hemisphere = new THREE.HemisphereLight('#dce8ed', '#62644f', 1.22);
+    this.scene.add(this.hemisphere);
     this.sun = new THREE.DirectionalLight('#fff0d2', 2.65);
     this.sun.position.set(-360, 420, 240);
     this.sun.castShadow = options.quality === 'high';
@@ -121,9 +130,9 @@ export class CityWorldManager {
     this.sun.shadow.camera.far = 1500;
     this.sun.shadow.bias = -0.00025;
     this.scene.add(this.sun, this.sun.target);
-    const fill = new THREE.DirectionalLight('#9eb7c8', 0.34);
-    fill.position.set(300, 180, -400);
-    this.scene.add(fill);
+    this.fill = new THREE.DirectionalLight('#9eb7c8', 0.34);
+    this.fill.position.set(300, 180, -400);
+    this.scene.add(this.fill);
     this.vehicles = new VehicleManager({
       quality: options.quality,
       onPersist: (vehicleId, position) => options.onVehiclePersist?.(vehicleId, position),
@@ -139,6 +148,19 @@ export class CityWorldManager {
       onArrived: (trip, position) => options.onTransportArrived?.(trip, position),
     });
     this.scene.add(this.transport.root);
+    this.life = new CityLifeManager({
+      quality: options.quality,
+      context: options.lifeContext,
+      initialMinutes: options.initialCityMinutes,
+      scene: this.scene,
+      sun: this.sun,
+      hemisphere: this.hemisphere,
+      fill: this.fill,
+      skyTexture: this.skyTexture,
+      onTelemetry: (telemetry) => options.onLifeTelemetry?.(telemetry),
+      onClockPersist: options.onCityClockPersist,
+    });
+    this.scene.add(this.life.root);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(options.container);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
@@ -148,6 +170,7 @@ export class CityWorldManager {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('pagehide', this.onPageHide);
     this.resize();
     this.applyCameraPreset('isometric', true);
     this.animate(0);
@@ -167,7 +190,9 @@ export class CityWorldManager {
     this.selectedId = null;
     this.scene.add(next.group);
     if (this.mode === 'chase' || this.mode === 'cockpit') this.mode = 'free';
-    this.vehicles.setDistrict(data, new RoadNetworkManager(data));
+    const network = new RoadNetworkManager(data);
+    this.vehicles.setDistrict(data, network);
+    this.life.setDistrict(data, network, this.districtTarget(), next);
     this.updateSun();
     this.applyCameraPreset(this.mode, true);
     this.emitStats();
@@ -175,6 +200,22 @@ export class CityWorldManager {
 
   setGarage(garage: CityGarage): void {
     this.vehicles.setGarage(garage);
+  }
+
+  setLifeContext(context: Partial<CityLifeContext>): void {
+    this.life.setContext(context);
+  }
+
+  setCityTime(minutes: number): void {
+    this.life.setCityTime(minutes);
+  }
+
+  addExternalCityMinutes(minutes: number): void {
+    this.life.addExternalCityMinutes(minutes);
+  }
+
+  flushCityClock(): void {
+    this.life.flushClock(performance.now() / 1000);
   }
 
   setRoute(navigation: CityNavigation | null): void {
@@ -600,6 +641,11 @@ export class CityWorldManager {
     this.vehicles.clearTouch();
   };
 
+  private onPageHide = (): void => {
+    this.flushCityClock();
+    this.vehicles.flush();
+  };
+
   private moveCamera(delta: number): void {
     if (this.vehicles.isDriving || this.transport.active || this.mode === 'cinematic') return;
     const forward = this.controls.target.clone().sub(this.camera.position);
@@ -660,8 +706,38 @@ export class CityWorldManager {
       steering: (this.keyActive('d') || this.keyActive('arrowright') ? 1 : 0) - (this.keyActive('a') || this.keyActive('arrowleft') ? 1 : 0),
       handbrake: this.keyActive(' '),
     };
-    this.vehicles.update(delta, input, time);
-    this.transport.update(delta, time);
+    const focus = this.transport.active && this.transport.position
+      ? this.transport.position
+      : this.vehicles.isDriving && this.vehicles.position
+        ? this.vehicles.position
+        : this.controls.target;
+    const heading = this.transport.active && this.transport.position
+      ? this.transport.position.heading
+      : this.vehicles.position?.heading ?? 0;
+    const externalObstacles: CityDynamicObstacle[] = [];
+    const externalPosition = this.transport.active ? this.transport.position : this.vehicles.position;
+    const externalSpecs = this.transport.active ? this.transport.specs : this.vehicles.activeVehicle ? VEHICLE_CATALOG_BY_KEY[this.vehicles.activeVehicle.catalogKey] : null;
+    if (externalPosition && externalSpecs) {
+      externalObstacles.push({
+        id: this.transport.active ? 'transport-player' : 'personal-player',
+        kind: 'vehicle',
+        x: externalPosition.x,
+        z: externalPosition.z,
+        heading: externalPosition.heading,
+        length: externalSpecs.length,
+        width: externalSpecs.width,
+      });
+    }
+    this.life.update({
+      delta,
+      elapsedSeconds: time / 1000,
+      focus,
+      heading,
+      externalObstacles,
+      advanceClock: !transporting,
+    });
+    this.vehicles.update(delta, input, time, this.life.environment, this.life.getObstacles());
+    this.transport.update(delta, time, this.life.environment, this.life.getObstacles());
     if (this.vehicles.isDriving || this.transport.active) {
       this.updateDrivingCamera(delta, time);
     } else {
@@ -683,6 +759,7 @@ export class CityWorldManager {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('pagehide', this.onPageHide);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
@@ -690,6 +767,7 @@ export class CityWorldManager {
     this.controls.dispose();
     this.vehicles.dispose();
     this.transport.dispose();
+    this.life.dispose();
     this.setRoute(null);
     if (this.audioContext) void this.audioContext.close();
     if (this.geometry) disposeCityGeometry(this.geometry.group);

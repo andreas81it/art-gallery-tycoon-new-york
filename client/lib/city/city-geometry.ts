@@ -20,6 +20,12 @@ export interface CityGeometryResult {
   destinationIds: string[];
   bounds: CityRenderBounds;
   triangles: number;
+  materials: {
+    roads: THREE.MeshStandardMaterial;
+    windows: THREE.MeshStandardMaterial;
+    lights: THREE.MeshStandardMaterial;
+    ground: THREE.MeshStandardMaterial;
+  };
 }
 
 interface BatchSet {
@@ -520,9 +526,10 @@ export function generateCityGeometry(data: CityDistrictData, destinations: CityD
       if (neighbor && road) addCrosswalk(batches.markings, node, neighbor, road, 0.09);
     }
   }
+  const groundMaterial = new THREE.MeshStandardMaterial({ color: '#8e9387', roughness: 1 });
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(6500, 6500),
-    new THREE.MeshStandardMaterial({ color: '#8e9387', roughness: 1 }),
+    groundMaterial,
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.12;
@@ -554,7 +561,19 @@ export function generateCityGeometry(data: CityDistrictData, destinations: CityD
   const markers = createMarkers(destinations);
   group.add(markers.group);
   const triangles = Object.values(batches).reduce((total, batch) => total + batch.triangleCount, 0);
-  return { group, markerMeshes: markers.meshes, destinationIds: markers.ids, bounds, triangles };
+  return {
+    group,
+    markerMeshes: markers.meshes,
+    destinationIds: markers.ids,
+    bounds,
+    triangles,
+    materials: {
+      roads: materials[1] as THREE.MeshStandardMaterial,
+      windows: materials[5] as THREE.MeshStandardMaterial,
+      lights: materials[9] as THREE.MeshStandardMaterial,
+      ground: groundMaterial,
+    },
+  };
 }
 
 export function disposeCityGeometry(group: THREE.Group): void {

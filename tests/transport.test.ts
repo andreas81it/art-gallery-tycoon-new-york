@@ -154,6 +154,35 @@ describe('city navigation and transport API', () => {
     expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', crossDistrict)).status).toBe(400);
   });
 
+  it('validates clock deltas and preserves day rollover across transport updates', async () => {
+    const save = await newSave('transport-clock');
+    for (const deltaMinutes of [0, -2, 1.5, 241, null]) {
+      const invalid = await request(`/api/saves/${save.id}/city-time`, 'PATCH', { deltaMinutes });
+      expect(invalid.status).toBe(400);
+    }
+    database.prepare('UPDATE saves SET city_time_minutes = 1430, city_day_offset = 0 WHERE id = ?').run(save.id);
+    const rolled = await request<DashboardData>(`/api/saves/${save.id}/city-time`, 'PATCH', { deltaMinutes: 20 });
+    expect(rolled.status).toBe(200);
+    expect(rolled.data.save.cityTimeMinutes).toBe(10);
+    expect(rolled.data.save.cityDayOffset).toBe(1);
+
+    database.prepare('UPDATE saves SET city_time_minutes = 1430, city_day_offset = 4 WHERE id = ?').run(save.id);
+    const created = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips`, 'POST', tripInput('taxi'));
+    expect(created.status).toBe(201);
+    const started = await request<{ dashboard: DashboardData }>(`/api/saves/${save.id}/transport/trips/${created.data.trip.id}`, 'PATCH', { action: 'start' });
+    expect(started.data.dashboard.save.cityTimeMinutes).toBe(1435);
+    expect(started.data.dashboard.save.cityDayOffset).toBe(4);
+    const completed = await request<{ dashboard: DashboardData }>(`/api/saves/${save.id}/transport/trips/${created.data.trip.id}`, 'PATCH', { action: 'complete' });
+    expect(completed.data.dashboard.save.cityTimeMinutes).toBe(1436);
+    expect(completed.data.dashboard.save.cityDayOffset).toBe(4);
+    const explored = await request<DashboardData>(`/api/saves/${save.id}/city-time`, 'PATCH', { deltaMinutes: 4 });
+    expect(explored.data.save.cityTimeMinutes).toBe(0);
+    expect(explored.data.save.cityDayOffset).toBe(5);
+    const wrapped = await request<DashboardData>(`/api/saves/${save.id}/city-time`, 'PATCH', { deltaMinutes: 240 });
+    expect(wrapped.data.save.cityTimeMinutes).toBe(240);
+    expect(wrapped.data.save.cityDayOffset).toBe(5);
+  });
+
   it('moves the active personal vehicle only after a valid automatic transfer', async () => {
     const save = await newSave('transport-automatic');
     const missing = await request(`/api/saves/${save.id}/transport/trips`, 'POST', tripInput('automatic'));

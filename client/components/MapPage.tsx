@@ -35,7 +35,7 @@ export function MapPage({ dashboard, onDashboard, notify, navigate }: GamePagePr
     }
   }, [saveId]);
 
-  useEffect(() => { loadProperties(); }, [loadProperties, dashboard.save.updatedAt]);
+  useEffect(() => { loadProperties(); }, [loadProperties, dashboard.save.week, dashboard.save.gameDate]);
 
   const neighborhoods = useMemo(() => [...new Set(properties.filter((property) => borough === 'all' || property.borough === borough).map((property) => property.neighborhood))].sort(), [properties, borough]);
   const filtered = useMemo(() => properties.filter((property) =>
@@ -71,7 +71,7 @@ export function MapPage({ dashboard, onDashboard, notify, navigate }: GamePagePr
     <div className="map-page">
       <div className="map-mode-tabs" role="tablist" aria-label="Sezioni della mappa">
         <button role="tab" aria-selected={mode === 'properties'} className={cx(mode === 'properties' && 'active')} onClick={() => setMode('properties')}><Building2 size={16} /> Immobili</button>
-        <button role="tab" aria-selected={mode === 'city'} className={cx(mode === 'city' && 'active')} onClick={() => setMode('city')}><MapPin size={16} /> Città 3D · Fase 3</button>
+        <button role="tab" aria-selected={mode === 'city'} className={cx(mode === 'city' && 'active')} onClick={() => setMode('city')}><MapPin size={16} /> Città 3D · Fase 4</button>
       </div>
       {mode === 'properties' ? <>
       <div className="info-banner"><Info size={17} /><p><strong>Geografia reale, mercato simulato.</strong> Coordinate e cartografia provengono da OpenStreetMap; indirizzi civici, annunci, prezzi e disponibilità sono generati dal mondo di gioco.</p></div>

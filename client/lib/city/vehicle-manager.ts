@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { projectCityPoint, type CityDistrictData } from '../../../shared/city';
+import type { CityDynamicObstacle } from '../../../shared/city-life';
+import type { CityWeatherEnvironment } from './weather-manager';
 import {
   EMPTY_VEHICLE_TELEMETRY,
   VEHICLE_CATALOG_BY_KEY,
@@ -24,6 +26,24 @@ interface VehicleManagerOptions {
 }
 
 export type VehicleTouchControl = 'accelerator' | 'reverse' | 'brake' | 'left' | 'right' | 'handbrake';
+
+export function dynamicVehicleCollision(
+  state: VehicleMotionState,
+  specs: VehicleCatalogItem,
+  obstacles: readonly CityDynamicObstacle[],
+): VehicleCollisionKind {
+  for (const obstacle of obstacles) {
+    if (obstacle.id === 'personal-player') continue;
+    const dx = obstacle.x - state.x;
+    const dz = obstacle.z - state.z;
+    const forward = Math.abs(dx * Math.sin(state.heading) + dz * Math.cos(state.heading));
+    const lateral = Math.abs(dx * Math.cos(state.heading) - dz * Math.sin(state.heading));
+    if (forward < (specs.length + obstacle.length) * 0.42 && lateral < (specs.width + obstacle.width) * 0.48) {
+      return obstacle.kind === 'pedestrian' ? 'pedestrian' : 'vehicle';
+    }
+  }
+  return null;
+}
 
 export class VehicleManager {
   readonly root = new THREE.Group();
@@ -239,8 +259,15 @@ export class VehicleManager {
     for (const key of Object.keys(this.touch) as VehicleTouchControl[]) this.touch[key] = false;
   }
 
-  update(delta: number, input: VehicleControlInput, time: number): void {
+  update(
+    delta: number,
+    input: VehicleControlInput,
+    time: number,
+    environment: Pick<CityWeatherEnvironment, 'grip' | 'speedFactor' | 'night'> = { grip: 1, speedFactor: 1, night: false },
+    dynamicObstacles: CityDynamicObstacle[] = [],
+  ): void {
     if (!this.motion || !this.model || !this.specs || !this.collisions) return;
+    this.model.setEnvironment?.(environment.night);
     if (this.driving && !this.motion.parked) {
       const combined: VehicleControlInput = {
         accelerator: Math.max(input.accelerator, this.touch.accelerator ? 1 : 0),
@@ -253,8 +280,14 @@ export class VehicleManager {
       const steps = Math.max(1, Math.ceil(totalDelta / 0.05));
       const stepDelta = totalDelta / steps;
       for (let index = 0; index < steps; index += 1) {
-        const proposed = stepVehicle(this.motion, combined, this.specs, stepDelta);
+        const proposed = stepVehicle(this.motion, combined, this.specs, stepDelta, environment);
         const resolved = this.collisions.resolveMovement(this.motion, proposed, this.specs);
+        const dynamicCollision = resolved.collision ? null : dynamicVehicleCollision(resolved.state, this.specs, dynamicObstacles);
+        if (dynamicCollision) {
+          this.motion = { ...this.motion, speed: 0 };
+          this.collision = dynamicCollision;
+          break;
+        }
         this.motion = resolved.state;
         this.collision = resolved.collision;
         if (resolved.collision) break;

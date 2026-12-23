@@ -9,6 +9,9 @@ import {
 } from '../../../shared/transport';
 import type { VehicleCatalogKey } from '../../../shared/vehicle';
 import type { CityQuality } from './city-geometry';
+import type { CityDynamicObstacle } from '../../../shared/city-life';
+import type { CityWeatherEnvironment } from './weather-manager';
+import { followingSpeedLimit } from './traffic-simulation';
 import { interpolationForDistance, navigationProgress, type CityNavigation } from './navigation';
 import { createTransportModel, type TransportModel } from './transport-model';
 import { createVehicleMotionState, NEUTRAL_VEHICLE_INPUT, type VehicleMotionState } from './vehicle-controller';
@@ -89,11 +92,17 @@ export class TransportManager {
     this.emitTelemetry(true);
   }
 
-  update(delta: number, time: number): void {
+  update(
+    delta: number,
+    time: number,
+    environment: Pick<CityWeatherEnvironment, 'grip' | 'speedFactor' | 'night'> = { grip: 1, speedFactor: 1, night: false },
+    obstacles: CityDynamicObstacle[] = [],
+  ): void {
     const trip = this.trip;
     const navigation = this.navigation;
     const model = this.model;
     if (!trip || !navigation || !model || !this.active || !this.status) return;
+    model.setEnvironment?.(environment.night);
     const dt = Math.min(0.25, Math.max(0.001, delta));
     if (this.status === 'waiting') {
       this.waited = Math.max(this.waited, (time - this.waitingStartedAt) / 1000);
@@ -116,9 +125,17 @@ export class TransportManager {
       }
     } else {
       const remaining = Math.max(0, navigation.distance - this.traveled);
-      const maximumSpeed = trip.mode === 'taxi' ? 10.5 : trip.mode === 'chauffeur' ? 12 : 13;
-      const targetSpeed = Math.min(maximumSpeed, Math.sqrt(Math.max(0, remaining * 3.2)));
-      this.speed = moveTowards(this.speed, targetSpeed, (targetSpeed > this.speed ? 3.2 : 6.5) * dt);
+      const maximumSpeed = (trip.mode === 'taxi' ? 10.5 : trip.mode === 'chauffeur' ? 12 : 13) * environment.speedFactor;
+      const obstacleLimit = model ? followingSpeedLimit({
+        x: this.motion.x,
+        z: this.motion.z,
+        heading: this.motion.heading,
+        length: model.specs.length,
+        width: model.specs.width,
+        desiredSpeed: maximumSpeed,
+      }, obstacles.filter((obstacle) => obstacle.id !== 'transport-player')) : maximumSpeed;
+      const targetSpeed = Math.min(maximumSpeed, obstacleLimit * environment.grip, Math.sqrt(Math.max(0, remaining * 3.2)));
+      this.speed = moveTowards(this.speed, targetSpeed, (targetSpeed > this.speed ? 3.2 * environment.grip : 6.5) * dt);
       this.traveled = Math.min(navigation.distance, this.traveled + this.speed * dt * TRANSPORT_TIME_SCALE);
       const interpolated = interpolationForDistance(navigation, this.traveled);
       const headingDelta = angleDelta(this.motion.heading, interpolated.heading);

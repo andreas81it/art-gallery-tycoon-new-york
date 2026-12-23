@@ -43,6 +43,7 @@ import { ensureActiveAuctions } from './auctions.js';
 import { ensureProductionSchema } from './production.js';
 import { GarageError, getGarage, purchaseVehicle, saveVehiclePosition, setActiveVehicle } from './garage.js';
 import { createTransportTrip, ensureTransportSchema, getActiveTransport, parseTransportDestination, TransportError, updateTransportTrip } from './transport.js';
+import { advanceCityTime } from './city-time.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -233,6 +234,18 @@ export function createApp(database: DatabaseSync) {
     requireSave(database, request.params.saveId);
     database.prepare('DELETE FROM saves WHERE id = ?').run(request.params.saveId);
     response.status(204).end();
+  });
+
+  app.patch('/api/saves/:saveId/city-time', (request, response) => {
+    const saveId = request.params.saveId;
+    requireSave(database, saveId);
+    const deltaMinutes = Number(request.body?.deltaMinutes);
+    if (!Number.isInteger(deltaMinutes) || deltaMinutes <= 0 || deltaMinutes > 240) {
+      throw new ApiError(400, 'L’avanzo dell’orologio deve essere un intero tra 1 e 240 minuti');
+    }
+    const now = new Date().toISOString();
+    advanceCityTime(database, saveId, deltaMinutes, now);
+    response.json(getDashboard(database, saveId));
   });
 
   app.patch('/api/saves/:saveId/settings', (request, response) => {

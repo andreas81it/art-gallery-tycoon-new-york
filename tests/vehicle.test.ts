@@ -7,7 +7,7 @@ import { RoadNetworkManager } from '../client/lib/city/road-network';
 import { createVehicleMotionState, NEUTRAL_VEHICLE_INPUT, stepVehicle, type VehicleMotionState } from '../client/lib/city/vehicle-controller';
 import { VehicleCollisionManager } from '../client/lib/city/vehicle-collisions';
 import { createVehicleModel } from '../client/lib/city/vehicle-model';
-import { VehicleManager } from '../client/lib/city/vehicle-manager';
+import { dynamicVehicleCollision, VehicleManager } from '../client/lib/city/vehicle-manager';
 
 const specs = VEHICLE_CATALOG_BY_KEY.executive;
 
@@ -67,6 +67,15 @@ describe('personal vehicle controller', () => {
     expect(parked.z).toBe(0);
   });
 
+  it('steers left and right in the same direction as the driver view', () => {
+    const left = stepVehicle(moving({ speed: 8 }), { ...NEUTRAL_VEHICLE_INPUT, steering: -1 }, specs, 0.05);
+    const right = stepVehicle(moving({ speed: 8 }), { ...NEUTRAL_VEHICLE_INPUT, steering: 1 }, specs, 0.05);
+    expect(left.heading).toBeGreaterThan(0);
+    expect(left.x).toBeGreaterThan(0);
+    expect(right.heading).toBeLessThan(0);
+    expect(right.x).toBeLessThan(0);
+  });
+
   it('reduces steering at speed and stops with the handbrake', () => {
     let low = moving({ speed: 2 });
     let high = moving({ speed: 25 });
@@ -116,6 +125,24 @@ describe('vehicle road and building collisions', () => {
       expect(collisions.validatePosition(state, specs), id).toBeNull();
       expect(collisions.parkingStatus(state).allowed, id).toBe(true);
     }
+  });
+});
+
+describe('dynamic city obstacles', () => {
+  it('distinguishes vehicles and pedestrians and ignores the player self-obstacle', () => {
+    const state = moving({ x: 0, z: 0, heading: 0 });
+    expect(dynamicVehicleCollision(state, specs, [
+      { id: 'npc', kind: 'vehicle', x: 0, z: 2, heading: 0, length: 4.5, width: 1.8 },
+    ])).toBe('vehicle');
+    expect(dynamicVehicleCollision(state, specs, [
+      { id: 'pedestrian', kind: 'pedestrian', x: 0, z: 2, heading: 0, length: 0.55, width: 0.55 },
+    ])).toBe('pedestrian');
+    expect(dynamicVehicleCollision(state, specs, [
+      { id: 'personal-player', kind: 'vehicle', x: 0, z: 0, heading: 0, length: 4.5, width: 1.8 },
+    ])).toBeNull();
+    expect(dynamicVehicleCollision(state, specs, [
+      { id: 'far', kind: 'vehicle', x: 30, z: 30, heading: 0, length: 4.5, width: 1.8 },
+    ])).toBeNull();
   });
 });
 

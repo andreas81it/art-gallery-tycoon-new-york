@@ -8,6 +8,7 @@ import type { VehicleControlInput, VehicleMotionState } from './vehicle-controll
 interface VehicleModel {
   group: THREE.Group;
   update: (state: VehicleMotionState, input: VehicleControlInput, delta: number) => void;
+  setEnvironment?: (night: boolean) => void;
   dispose: () => void;
 }
 
@@ -48,7 +49,7 @@ export function createVehicleModel(specs: VehicleCatalogItem, color: string, qua
   const trim = new THREE.MeshStandardMaterial({ color: '#151918', metalness: 0.35, roughness: 0.48 });
   const chrome = new THREE.MeshStandardMaterial({ color: '#c8cdca', metalness: 0.92, roughness: 0.2 });
   const tire = new THREE.MeshStandardMaterial({ color: '#111312', roughness: 0.92 });
-  const headlight = new THREE.MeshStandardMaterial({ color: '#f4edcf', emissive: '#ffe8ad', emissiveIntensity: 1.25, roughness: 0.2 });
+  const headlight = new THREE.MeshStandardMaterial({ color: '#f4edcf', emissive: '#ffe8ad', emissiveIntensity: 0.55, roughness: 0.2 });
   const taillight = new THREE.MeshStandardMaterial({ color: '#8f1f24', emissive: '#e32636', emissiveIntensity: 0.65, roughness: 0.25 });
   const materials = [paint, glass, trim, chrome, tire, headlight, taillight];
   const baseY = specs.wheelRadius * 0.72;
@@ -162,8 +163,13 @@ export function createVehicleModel(specs: VehicleCatalogItem, color: string, qua
   }
 
   let previousSpeed = 0;
+  let night = false;
   return {
     group,
+    setEnvironment(isNight) {
+      night = isNight;
+      headlight.emissiveIntensity = isNight ? 2.4 : 0.55;
+    },
     update(state, input, delta) {
       group.position.set(state.x, 0.09, state.z);
       group.rotation.y = state.heading;
@@ -177,7 +183,7 @@ export function createVehicleModel(specs: VehicleCatalogItem, color: string, qua
         if (wheel.front) wheel.pivot.rotation.y = state.steering;
         wheel.spin.rotation.x = state.wheelSpin;
       }
-      taillight.emissiveIntensity = input.brake > 0 || input.reverse > 0 || input.handbrake ? 2.8 : 0.65;
+      taillight.emissiveIntensity = input.brake > 0 || input.reverse > 0 || input.handbrake ? 2.8 : night ? 1.15 : 0.45;
     },
     dispose() {
       const geometries = new Set<THREE.BufferGeometry>();

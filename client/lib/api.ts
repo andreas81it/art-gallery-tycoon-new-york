@@ -99,11 +99,12 @@ export interface RecoveryMutation extends ConservationMutation {
 
 export type { Employee, GalleryInstallation, InstallationDefinition };
 
-async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+async function request<T>(path: string, options: { method?: string; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
   const response = await fetch(path, {
     method: options.method ?? 'GET',
     headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    keepalive: options.keepalive,
   });
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => ({})) as { error?: string };
@@ -126,6 +127,7 @@ export const api = {
   deleteSave: (saveId: string) => request<void>(`/api/saves/${saveId}`, { method: 'DELETE' }),
   dashboard: (saveId: string) => request<DashboardData>(`/api/saves/${saveId}`),
   updateSettings: (saveId: string, input: { quality?: 'high' | 'medium' | 'low'; soundtrackEnabled?: boolean; soundtrackVolume?: number }) => request<DashboardData>(`/api/saves/${saveId}/settings`, { method: 'PATCH', body: input }),
+  advanceCityTime: (saveId: string, deltaMinutes: number) => request<DashboardData>(`/api/saves/${saveId}/city-time`, { method: 'PATCH', body: { deltaMinutes }, keepalive: true }),
   garage: (saveId: string) => request<CityGarage>(`/api/saves/${saveId}/garage`),
   purchaseVehicle: (saveId: string, catalogKey: VehicleCatalogKey, color: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/purchase`, { method: 'POST', body: { catalogKey, color } }),
   activateVehicle: (saveId: string, vehicleId: string) => request<GarageMutation>(`/api/saves/${saveId}/garage/${vehicleId}/active`, { method: 'POST' }),
