@@ -13,6 +13,7 @@ import { insertNews, insertTransaction } from './ledger.js';
 import { recordCollectorSale, simulateGalleryLife } from './life.js';
 import { advanceExhibitions } from './exhibitions.js';
 import { ensureActiveAuctions } from './auctions.js';
+import { produceArtistWorks } from './production.js';
 
 export { insertNews, insertTransaction } from './ledger.js';
 
@@ -136,6 +137,17 @@ function simulateWeek(database: DatabaseSync, saveId: string): WeeklyReport {
       ? clamp(artist.popularity + 0.5 + artist.potential / 80 + (random() - 0.5) * 0.6, 0, 100)
       : clamp(artist.popularity + (random() - 0.48) * 2.4, 0, 100);
     artistUpdate.run(roundMoney(reputation), roundMoney(popularity), 1 + (reputation - artist.reputation) / 500, artistId, saveId);
+  }
+
+  const production = produceArtistWorks(database, saveId, week, gameDate);
+  if (production.worksCount > 0) {
+    headlines.push(`Nuove produzioni: ${production.worksCount} opere da ${production.artistsCount} artisti`);
+    insertNews(
+      database, saveId, week, gameDate, 'Artisti',
+      `${production.worksCount} nuove opere entrano nel mondo dell’arte`,
+      `${production.artistsCount} artisti viventi hanno completato nuovi lavori, inclusi ${production.emergingWorks} di artisti emergenti. Gli emergenti seguono un ciclo di 4 settimane, gli altri artisti di 8; le opere sono disponibili nel market o nei portfolio degli studi.`,
+      'positive',
+    );
   }
 
   const incidents = processIncidents(database, saveId, week, gameDate);

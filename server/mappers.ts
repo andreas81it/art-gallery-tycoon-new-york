@@ -15,6 +15,7 @@ import type {
 import type { Row } from './db.js';
 import { getOperationalEffects, getSecurityScore, scheduleFromRow } from './operations.js';
 import { getGalleryLife } from './life.js';
+import { EMERGING_PRODUCTION_WEEKS, ESTABLISHED_PRODUCTION_WEEKS } from './production.js';
 
 export function mapSave(row: Row): SaveSummary {
   const settings = JSON.parse(String(row.settings)) as Partial<SaveSummary['settings']>;
@@ -119,6 +120,11 @@ export function mapArtwork(row: Row): Artwork {
 export function mapArtist(row: Row, referenceYear?: number): Artist {
   const birthYear = Number(row.birth_year);
   const deathYear = row.death_year === null || row.death_year === undefined ? null : Number(row.death_year);
+  const isFictional = Boolean(row.is_fictional ?? 1);
+  const emerging = Boolean(row.emerging ?? 0);
+  const productionIntervalWeeks = isFictional && deathYear === null
+    ? emerging ? EMERGING_PRODUCTION_WEEKS : ESTABLISHED_PRODUCTION_WEEKS
+    : null;
   return {
     id: String(row.id),
     name: String(row.name),
@@ -133,7 +139,9 @@ export function mapArtist(row: Row, referenceYear?: number): Artist {
     quotation: Number(row.quotation),
     rarity: Number(row.rarity),
     productivity: Number(row.productivity),
-    isFictional: Boolean(row.is_fictional ?? 1),
+    productionIntervalWeeks,
+    lastProductionWeek: row.last_production_week === null || row.last_production_week === undefined ? null : Number(row.last_production_week),
+    isFictional,
     sourceUrl: row.source_url === null || row.source_url === undefined ? null : String(row.source_url),
     license: row.license === null || row.license === undefined ? null : String(row.license),
     externalId: row.external_id === null || row.external_id === undefined ? null : String(row.external_id),
@@ -143,7 +151,7 @@ export function mapArtist(row: Row, referenceYear?: number): Artist {
     character: String(row.character ?? ''),
     potential: Number(row.potential ?? 50),
     artStyle: String(row.art_style ?? ''),
-    emerging: Boolean(row.emerging ?? 0),
+    emerging,
     city: String(row.city ?? ''),
     education: String(row.education ?? ''),
     age: deathYear !== null ? deathYear - birthYear : referenceYear !== undefined ? referenceYear - birthYear : null,

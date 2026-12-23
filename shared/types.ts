@@ -150,6 +150,8 @@ export interface Artist {
   quotation: number;
   rarity: number;
   productivity: number;
+  productionIntervalWeeks: number | null;
+  lastProductionWeek: number | null;
   isFictional: boolean;
   sourceUrl: string | null;
   license: string | null;

@@ -40,6 +40,7 @@ import {
 } from './exhibitions.js';
 import { buyStudioArtwork, ensureStudioSchema, getStudioPortfolioRows, getStudioVisitStats } from './studios.js';
 import { ensureActiveAuctions } from './auctions.js';
+import { ensureProductionSchema } from './production.js';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -202,6 +203,7 @@ export function createApp(database: DatabaseSync) {
   ensureLifeSchema(database);
   ensureStudioSchema(database);
   ensureExhibitionSchema(database);
+  ensureProductionSchema(database);
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_request, response) => {
@@ -627,7 +629,9 @@ export function createApp(database: DatabaseSync) {
     const where = conditions.join(' AND ');
     const total = Number((database.prepare(`SELECT COUNT(*) AS count FROM artists ar WHERE ${where}`).get(...parameters) as Row).count);
     const rows = database.prepare(`
-      SELECT ar.*, COUNT(a.id) AS artwork_count FROM artists ar
+      SELECT ar.*, COUNT(a.id) AS artwork_count,
+        (SELECT ap.last_week FROM artist_production ap WHERE ap.save_id = ar.save_id AND ap.artist_id = ar.id) AS last_production_week
+      FROM artists ar
       LEFT JOIN artworks a ON a.artist_id = ar.id
       WHERE ${where} GROUP BY ar.id ORDER BY ar.emerging DESC, ar.reputation DESC, ar.name LIMIT ? OFFSET ?
     `).all(...parameters, pageSize, offset) as Row[];
@@ -642,7 +646,11 @@ export function createApp(database: DatabaseSync) {
     const save = requireSave(database, request.params.saveId);
     const saveId = String(save.id);
     const artistId = String(request.params.artistId);
-    const row = database.prepare('SELECT ar.*, (SELECT COUNT(*) FROM artworks a WHERE a.artist_id = ar.id) AS artwork_count FROM artists ar WHERE ar.id = ? AND ar.save_id = ?').get(artistId, saveId) as Row | undefined;
+    const row = database.prepare(`
+      SELECT ar.*, (SELECT COUNT(*) FROM artworks a WHERE a.artist_id = ar.id) AS artwork_count,
+        (SELECT ap.last_week FROM artist_production ap WHERE ap.save_id = ar.save_id AND ap.artist_id = ar.id) AS last_production_week
+      FROM artists ar WHERE ar.id = ? AND ar.save_id = ?
+    `).get(artistId, saveId) as Row | undefined;
     if (!row) throw new ApiError(404, 'Artista non trovato');
     const referenceYear = Number(String(save.game_date).slice(0, 4)) || undefined;
     const week = Number(save.week);
@@ -1240,7 +1248,7 @@ export function createApp(database: DatabaseSync) {
       'properties', 'player_properties', 'gallery_floors', 'gallery_rooms', 'artwork_placements', 'employees', 'gallery_installations',
       'gallery_events', 'artists', 'artworks', 'artwork_valuations', 'transactions', 'auctions', 'collectors', 'competitors',
       'news', 'weekly_reports', 'market_indices', 'relationships', 'appointments', 'life_events',
-      'exhibitions', 'exhibition_artworks', 'artist_studio_visits',
+      'exhibitions', 'exhibition_artworks', 'artist_studio_visits', 'artist_production',
     ];
     const data: Record<string, unknown> = { save };
     for (const table of tables) {
