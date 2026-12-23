@@ -39,6 +39,8 @@ function playerPropertyFromRow(row: Row): PlayerProperty {
     paidAmount: Number(row.paid_amount),
     monthlyObligation: Number(row.monthly_obligation),
     ...scheduleFromRow(row),
+    musicGenre: String(row.music_genre ?? 'classical') as PlayerProperty['musicGenre'],
+    musicEnabled: Boolean(row.music_enabled ?? 0),
     property: mapProperty(row),
   };
 }
@@ -46,7 +48,8 @@ function playerPropertyFromRow(row: Row): PlayerProperty {
 function getPlayerProperty(database: DatabaseSync, saveId: string, playerPropertyId: string): { playerProperty: PlayerProperty; seed: string } | null {
   const row = database.prepare(`
     SELECT pp.id AS player_property_id, pp.property_id, pp.tenure, pp.acquired_week,
-      pp.paid_amount, pp.monthly_obligation, pp.open_days, pp.open_time, pp.close_time, pp.ticket_price, p.*, s.seed
+      pp.paid_amount, pp.monthly_obligation, pp.open_days, pp.open_time, pp.close_time, pp.ticket_price,
+      pp.music_genre, pp.music_enabled, p.*, s.seed
     FROM player_properties pp
     JOIN properties p ON p.id = pp.property_id
     JOIN saves s ON s.id = pp.save_id

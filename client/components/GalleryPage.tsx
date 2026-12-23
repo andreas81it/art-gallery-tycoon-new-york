@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Building2, Images, MapPin, Move, Trash2 } from 'lucide-react';
-import type { Artwork, GalleryInstallation, GalleryPlan, GalleryRoom, Paginated } from '../../shared/types';
+import { Building2, Images, MapPin, Music2, Move, Trash2, Volume2, VolumeX } from 'lucide-react';
+import type { Artwork, GalleryInstallation, GalleryPlan, GalleryRoom, MusicGenre, Paginated } from '../../shared/types';
+import { MUSIC_GENRES, MUSIC_GENRE_LABELS } from '../../shared/types';
 import type { GamePageProps } from '../lib/page';
 import { api } from '../lib/api';
+import { cx } from '../lib/format';
 import { artworkSpaceCost, type FloorSelection } from '../lib/gallery-placement';
 import { GalleryScene } from './GalleryScene';
 import { FloorPlanPanel } from './FloorPlan';
 import { ConfirmDialog, EmptyState, LoadingBlock } from './ui';
 import { ArtworkImage } from './ArtworkImage';
+import { audioEngine } from '../lib/audio';
 
 interface RoomDestination {
   floorLevel: number;
@@ -20,15 +23,15 @@ function destinationKey(floorLevel: number, roomId: string): string {
   return `${floorLevel}:${roomId}`;
 }
 
-export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, notify }: GamePageProps) {
+export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, notify, selectedPropertyId, onSelectProperty }: GamePageProps) {
   const [inventory, setInventory] = useState<Paginated<Artwork> | null>(null);
   const [plan, setPlan] = useState<GalleryPlan | null>(null);
   const [selectedFloor, setSelectedFloor] = useState<FloorSelection>('all');
   const [destinations, setDestinations] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
+  const [musicBusy, setMusicBusy] = useState(false);
   const [confirmUnlistAll, setConfirmUnlistAll] = useState(false);
-  const [selectedPropertyId, setSelectedPropertyId] = useState('');
   const playerProperty = dashboard.properties.find((item) => item.id === selectedPropertyId) ?? dashboard.properties[0];
   const saveId = dashboard.save.id;
   const playerPropertyId = playerProperty?.id;
@@ -54,6 +57,16 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
     }).catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Caricamento della galleria non riuscito'); });
     return () => { active = false; };
   }, [saveId, playerPropertyId, dashboard.save.updatedAt]);
+
+  const musicSystem = plan?.installations.find((installation) => installation.key === 'filodiffusione');
+  const musicAvailable = Boolean(musicSystem?.active && musicSystem.roomId);
+  const musicGenre = plan?.playerProperty.musicGenre ?? 'classical';
+  const musicEnabled = Boolean(musicAvailable && plan?.playerProperty.musicEnabled);
+
+  useEffect(() => {
+    audioEngine.configureGallery(musicEnabled, musicGenre);
+    return () => audioEngine.configureGallery(false, musicGenre);
+  }, [saveId, playerPropertyId, musicEnabled, musicGenre]);
 
   const placements = useMemo(() => plan?.placements
     .filter((placement) => selectedFloor === 'all' || placement.floor.level === selectedFloor) ?? [], [plan, selectedFloor]);
@@ -150,6 +163,25 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
     }
   }
 
+  async function changeMusic(input: { genre?: MusicGenre; enabled?: boolean }) {
+    if (!playerPropertyId || !plan || !musicAvailable) return;
+    const genre = input.genre ?? musicGenre;
+    const enabled = input.enabled ?? musicEnabled;
+    setMusicBusy(true);
+    try {
+      if (enabled) await audioEngine.setGallery(true, genre);
+      else audioEngine.configureGallery(false, genre);
+      const updated = await api.updateGalleryMusic(saveId, playerPropertyId, { genre, enabled });
+      setPlan(updated);
+      notify(enabled ? `${MUSIC_GENRE_LABELS[genre]} in diffusione in ${plan.playerProperty.property.name}.` : 'Diffusione musicale disattivata.');
+    } catch (reason) {
+      audioEngine.configureGallery(musicEnabled, musicGenre);
+      notify(reason instanceof Error ? reason.message : 'Impostazione musicale non riuscita', 'error');
+    } finally {
+      setMusicBusy(false);
+    }
+  }
+
   function roomSelect(key: string, value: string, disabled: boolean, onChange: (value: string) => void, currentRoomId?: string, requiredSlots = 1) {
     return <select aria-label={`Sala di destinazione ${key}`} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>{plan?.floors.map((floor) => {
       const rooms = roomDestinations.filter((item) => item.floorLevel === floor.level);
@@ -170,9 +202,13 @@ export function GalleryPage({ dashboard, onDashboard, navigate, openArtwork, not
   return (
     <div className="gallery-page">
       <section className="gallery-heading"><div><span className="eyebrow">DIGITAL TWIN · PLANIMETRIA PERSISTENTE</span><h2>{property.name}</h2><p><MapPin size={14} /> {property.address} · {property.neighborhood}</p></div><div><span>{playerProperty.tenure === 'purchase' ? 'Proprietà' : 'Sede in affitto'}</span><strong>{plan?.floors.length ?? property.floors} piani · {plan?.floors.flatMap((floor) => floor.rooms).length ?? property.rooms} sale · {property.area} m²</strong></div></section>
-      {dashboard.properties.length > 1 && <section className="panel gallery-property-picker"><header className="panel-header"><div><span className="eyebrow">HAI PIÙ SEDI</span><h3>Quale galleria visualizzare nel render 3D</h3></div><span>{dashboard.properties.length} sedi</span></header><div className="gallery-property-options">{dashboard.properties.map((item) => <button key={item.id} type="button" className={`gallery-property-option${item.id === playerProperty.id ? ' active' : ''}`} onClick={() => setSelectedPropertyId(item.id)}><strong>{item.property.name}</strong><span>{item.property.neighborhood} · {item.property.area} m² · {item.tenure === 'purchase' ? 'Proprietà' : 'Affitto'}</span></button>)}</div></section>}
+      {dashboard.properties.length > 1 && <section className="panel gallery-property-picker"><header className="panel-header"><div><span className="eyebrow">HAI PIÙ SEDI</span><h3>Quale galleria visualizzare nel render 3D</h3></div><span>{dashboard.properties.length} sedi</span></header><div className="gallery-property-options">{dashboard.properties.map((item) => <button key={item.id} type="button" className={`gallery-property-option${item.id === playerProperty.id ? ' active' : ''}`} onClick={() => onSelectProperty(item.id)}><strong>{item.property.name}</strong><span>{item.property.neighborhood} · {item.property.area} m² · {item.tenure === 'purchase' ? 'Proprietà' : 'Affitto'}</span></button>)}</div></section>}
       {error && <div className="form-error">{error}</div>}
       {!plan || !inventory ? <LoadingBlock label="Lettura della planimetria e allestimento della scena 3D" /> : <>
+        <section className="panel gallery-music-panel">
+          <div className="gallery-music-copy"><span className="installation-icon"><Music2 size={21} /></span><div><span className="eyebrow">GALLERY AUDIO</span><h3>Musica in galleria</h3><p>Colonna sonora procedurale originale, diversa per ogni sede e genere scelto.</p></div></div>
+          {!musicSystem ? <div className="gallery-music-lock"><span>Installa il servizio <strong>Filodiffusione</strong> in Operations per sbloccare la musica in questa sede.</span><button className="button button-outline button-small" onClick={() => navigate('operations')}>Acquista filodiffusione</button></div> : !musicAvailable ? <div className="gallery-music-lock"><span>La filodiffusione è installata ma sospesa. Riattivala in Operations per diffondere musica.</span><button className="button button-outline button-small" onClick={() => navigate('operations')}>Gestisci servizio</button></div> : <div className="gallery-music-controls"><label className="compact-filter">Genere musicale<select aria-label="Genere musicale della galleria" value={musicGenre} disabled={musicBusy} onChange={(event) => void changeMusic({ genre: event.target.value as MusicGenre })}>{MUSIC_GENRES.map((genre) => <option key={genre} value={genre}>{MUSIC_GENRE_LABELS[genre]}</option>)}</select></label><button className={cx('button', musicEnabled ? 'button-outline' : 'button-primary')} aria-label={musicEnabled ? 'Disattiva musica in galleria' : 'Attiva musica in galleria'} aria-pressed={musicEnabled} data-audio-context={audioEngine.contextState} disabled={musicBusy} onClick={() => void changeMusic({ enabled: !musicEnabled })}>{musicEnabled ? <VolumeX size={15} /> : <Volume2 size={15} />}{musicEnabled ? 'Disattiva musica' : 'Attiva musica'}</button><span className={cx('gallery-music-status', musicEnabled && 'active')} role="status">{musicEnabled ? `In diffusione · ${MUSIC_GENRE_LABELS[musicGenre]}` : 'Diffusione spenta'}</span></div>}
+        </section>
         <div className="gallery-workspace">
           <GalleryScene plan={plan} placements={placements} selectedFloor={selectedFloor} saveId={saveId} quality={dashboard.save.settings.quality} />
           <FloorPlanPanel plan={plan} placements={placements} selectedFloor={selectedFloor} onSelect={setSelectedFloor} />

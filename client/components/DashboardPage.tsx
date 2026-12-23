@@ -4,12 +4,12 @@ import { formatDate, formatMoney, formatPercent } from '../lib/format';
 import { EmptyState, Sparkline } from './ui';
 import { GalleryLifePanel } from './GalleryLifePanel';
 
-export function DashboardPage({ dashboard, navigate }: GamePageProps) {
+export function DashboardPage({ dashboard, navigate, selectedPropertyId, onSelectProperty }: GamePageProps) {
   const { metrics, save, reputation } = dashboard;
   const cashValues = dashboard.reports.length > 0
     ? [dashboard.reports[0].startingCash, ...dashboard.reports.map((report) => report.endingCash)]
     : [];
-  const primaryProperty = dashboard.properties[0];
+  const primaryProperty = dashboard.properties.find((property) => property.id === selectedPropertyId) ?? dashboard.properties[0];
   const reputationRows = [
     ['Commerciale', reputation.commercial],
     ['Artistica', reputation.artistic],
@@ -36,7 +36,11 @@ export function DashboardPage({ dashboard, navigate }: GamePageProps) {
 
       <div className="dashboard-grid dashboard-grid-secondary">
         <section className="panel"><header className="panel-header"><div><span className="eyebrow">MARKET INDICES</span><h3>Indici per categoria</h3></div><button className="text-button" onClick={() => navigate('valuations')}>Analisi quotazioni <ArrowRight size={15} /></button></header><div className="index-list">{dashboard.marketIndices.map((index) => <div className="index-row" key={index.category}><span>{index.category}</span><div className="index-track"><i style={{ width: `${Math.max(4, Math.min(100, index.value / 2))}%` }} /></div><strong>{index.value.toFixed(1)}</strong><span className={index.change >= 0 ? 'positive' : 'negative'}>{formatPercent(index.change)}</span></div>)}</div></section>
-        <section className="panel property-panel"><header className="panel-header"><div><span className="eyebrow">HEADQUARTERS</span><h3>La tua sede</h3></div><button className="text-button" onClick={() => navigate('map')}>Mappa <ArrowRight size={15} /></button></header>{primaryProperty ? <div className="property-summary"><div className="property-visual"><Building2 size={30} /><span>{primaryProperty.property.borough}</span></div><h3>{primaryProperty.property.name}</h3><p><MapPin size={14} /> {primaryProperty.property.address}</p><div><span>{primaryProperty.tenure === 'purchase' ? 'Proprietà' : 'Affitto'}</span><strong>{primaryProperty.property.area} m² · {primaryProperty.property.rooms} sale</strong></div><button className="button button-outline button-full" onClick={() => navigate('gallery')}>Apri il viewer 3D</button></div> : <EmptyState icon={<Building2 size={25} />} title="Nessuna sede selezionata" description="Esplora gli annunci simulati sulla mappa reale e scegli tra acquisto e affitto." action={<button className="button button-primary" onClick={() => navigate('map')}>Trova la tua galleria</button>} />}</section>
+        <section className="panel property-panel">
+          <header className="panel-header"><div><span className="eyebrow">HEADQUARTERS</span><h3>La tua sede</h3></div><button className="text-button" onClick={() => navigate('map')}>Mappa <ArrowRight size={15} /></button></header>
+          {dashboard.properties.length > 1 && <label className="property-selector"><span>Sede da visualizzare</span><select aria-label="Sede da visualizzare" value={primaryProperty.id} onChange={(event) => onSelectProperty(event.target.value)}>{dashboard.properties.map((property) => <option key={property.id} value={property.id}>{property.property.name} · {property.property.neighborhood}</option>)}</select></label>}
+          {primaryProperty ? <div className="property-summary"><div className="property-visual"><Building2 size={30} /><span>{primaryProperty.property.borough}</span></div><h3>{primaryProperty.property.name}</h3><p><MapPin size={14} /> {primaryProperty.property.address}</p><div><span>{primaryProperty.tenure === 'purchase' ? 'Proprietà' : 'Affitto'}</span><strong>{primaryProperty.property.area} m² · {primaryProperty.property.rooms} sale</strong></div><button className="button button-outline button-full" onClick={() => navigate('gallery')}>Apri il viewer 3D</button></div> : <EmptyState icon={<Building2 size={25} />} title="Nessuna sede selezionata" description="Esplora gli annunci simulati sulla mappa reale e scegli tra acquisto e affitto." action={<button className="button button-primary" onClick={() => navigate('map')}>Trova la tua galleria</button>} />}
+        </section>
       </div>
 
       <div className="dashboard-grid dashboard-grid-secondary">

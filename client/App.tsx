@@ -7,6 +7,7 @@ import { Shell } from './components/Shell';
 import { LoadingBlock, Toast } from './components/ui';
 import { ReportModal } from './components/ReportModal';
 import { ArtworkDetailModal } from './components/ArtworkDetailModal';
+import { audioEngine } from './lib/audio';
 
 const DashboardPage = lazy(() => import('./components/DashboardPage').then((module) => ({ default: module.DashboardPage })));
 const AgendaPage = lazy(() => import('./components/AgendaPage').then((module) => ({ default: module.AgendaPage })));
@@ -33,6 +34,7 @@ export default function App() {
   const [simulating, setSimulating] = useState(false);
   const [reports, setReports] = useState<WeeklyReport[] | null>(null);
   const [selectedArtwork, setSelectedArtwork] = useState<string | null>(null);
+  const [selectedPropertyId, setSelectedPropertyId] = useState('');
   const [detailVersion, setDetailVersion] = useState(0);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -74,6 +76,18 @@ export default function App() {
     initialize();
     return () => { active = false; };
   }, [load]);
+
+  useEffect(() => {
+    const settings = dashboard?.save.settings;
+    audioEngine.configureSoundtrack(Boolean(dashboard && settings?.soundtrackEnabled), settings?.soundtrackVolume ?? 0.35);
+    if (!dashboard) audioEngine.configureGallery(false, 'classical');
+  }, [dashboard?.save.id, dashboard?.save.settings.soundtrackEnabled, dashboard?.save.settings.soundtrackVolume]);
+
+  useEffect(() => {
+    const unlock = () => { void audioEngine.unlock().catch(() => undefined); };
+    window.addEventListener('pointerdown', unlock);
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!dashboard) return;
@@ -117,6 +131,7 @@ export default function App() {
   function exitToMenu() {
     setDashboard(null);
     setSelectedArtwork(null);
+    setSelectedPropertyId('');
     localStorage.removeItem('agt-last-save');
     refreshSaves().catch((reason) => notify(reason.message, 'error'));
   }
@@ -125,6 +140,9 @@ export default function App() {
   if (startupError) return <div className="app-loading"><span className="brand-mark">AG</span><strong>Server non raggiungibile</strong><span>{startupError}</span><button className="button button-primary" onClick={() => window.location.reload()}>Riprova</button></div>;
   if (!dashboard) return <><StartScreen saves={saves} loading={false} onLoad={load} onDelete={remove} onCreate={create} />{toast && <Toast {...toast} onClose={() => setToast(null)} />}</>;
 
+  const activePropertyId = dashboard.properties.some((property) => property.id === selectedPropertyId)
+    ? selectedPropertyId
+    : dashboard.properties[0]?.id ?? '';
   const pageProps: GamePageProps = {
     dashboard,
     onDashboard: setDashboard,
@@ -132,6 +150,8 @@ export default function App() {
     notify,
     openArtwork: setSelectedArtwork,
     navigate: setPage,
+    selectedPropertyId: activePropertyId,
+    onSelectProperty: setSelectedPropertyId,
   };
 
   function renderPage() {
@@ -156,7 +176,7 @@ export default function App() {
 
   return (
     <>
-      <Shell dashboard={dashboard} page={page} onNavigate={setPage} onExit={exitToMenu} onSimulate={simulate} simulating={simulating}><Suspense fallback={<LoadingBlock label="Caricamento del modulo" />}>{renderPage()}</Suspense></Shell>
+      <Shell dashboard={dashboard} page={page} onNavigate={setPage} onExit={exitToMenu} onSimulate={simulate} onDashboard={setDashboard} notify={notify} simulating={simulating}><Suspense fallback={<LoadingBlock label="Caricamento del modulo" />}>{renderPage()}</Suspense></Shell>
       {selectedArtwork && <ArtworkDetailModal key={`${selectedArtwork}-${detailVersion}`} saveId={dashboard.save.id} artworkId={selectedArtwork} cash={dashboard.metrics.cash} notify={notify} onClose={() => setSelectedArtwork(null)} onUpdated={async () => { await refresh(); setDetailVersion((version) => version + 1); }} />}
       {reports && <ReportModal reports={reports} onClose={() => setReports(null)} />}
       {toast && <Toast {...toast} onClose={() => setToast(null)} />}

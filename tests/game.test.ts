@@ -256,7 +256,9 @@ describe('deterministic world and persistence', () => {
       expect(dashboard.save.gameDate).toBe('2025-01-13');
       expect(dashboard.reports).toHaveLength(1);
       const valuations = reopened.prepare('SELECT COUNT(*) AS count FROM artwork_valuations WHERE save_id = ?').get(saveId) as Row;
-      expect(Number(valuations.count)).toBe(2 * (10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT));
+      const produced = reopened.prepare('SELECT COUNT(*) AS count FROM artworks WHERE save_id = ? AND id LIKE ?').get(saveId, `${saveId}-production-%`) as Row;
+      expect(Number(produced.count)).toBeGreaterThan(0);
+      expect(Number(valuations.count)).toBe(2 * (10240 + PRINT_EDITION_TOTAL + EMERGING_ARTWORK_COUNT) + Number(produced.count));
       reopened.close();
     } finally {
       rmSync(directory, { recursive: true, force: true });

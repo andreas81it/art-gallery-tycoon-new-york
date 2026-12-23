@@ -12,7 +12,7 @@ export interface SaveSummary {
   gameDate: string;
   cash: number;
   reputation: number;
-  settings: { quality: 'high' | 'medium' | 'low' };
+  settings: { quality: 'high' | 'medium' | 'low'; soundtrackEnabled: boolean; soundtrackVolume: number };
   createdAt: string;
   updatedAt: string;
 }
@@ -54,6 +54,17 @@ export interface Property {
   status: 'available' | 'owned' | 'rented';
 }
 
+export const MUSIC_GENRES = ['classical', 'new-age', 'pop', 'techno', 'jazz', 'ambient'] as const;
+export type MusicGenre = typeof MUSIC_GENRES[number];
+export const MUSIC_GENRE_LABELS: Record<MusicGenre, string> = {
+  classical: 'Classica',
+  'new-age': 'New age',
+  pop: 'Pop',
+  techno: 'Techno',
+  jazz: 'Jazz',
+  ambient: 'Ambient',
+};
+
 export interface PlayerProperty {
   id: string;
   propertyId: string;
@@ -65,6 +76,8 @@ export interface PlayerProperty {
   openTime: string;
   closeTime: string;
   ticketPrice: number;
+  musicGenre: MusicGenre;
+  musicEnabled: boolean;
   property: Property;
 }
 
@@ -137,6 +150,8 @@ export interface Artist {
   quotation: number;
   rarity: number;
   productivity: number;
+  productionIntervalWeeks: number | null;
+  lastProductionWeek: number | null;
   isFictional: boolean;
   sourceUrl: string | null;
   license: string | null;

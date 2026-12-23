@@ -217,7 +217,7 @@ describe('mostre curatoriali e studio degli artisti', () => {
       if (sales.length > 0) {
         const total = sales.reduce((sum, row) => sum + Number(row.amount), 0);
         expect(simulated.data.reports[0].salesCount).toBeGreaterThanOrEqual(sales.length);
-        expect(simulated.data.reports[0].salesRevenue).toBeGreaterThanOrEqual(total);
+        expect(simulated.data.reports[0].salesRevenue).toBeGreaterThanOrEqual(Math.round(total * 100) / 100);
         checked = true;
       }
     }

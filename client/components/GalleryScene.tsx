@@ -7,6 +7,7 @@ import type { Artwork, ArtworkPlacement, GalleryInstallation, GalleryPlan, Galle
 import { api } from '../lib/api';
 import { artworkRealSize, doorWidthFor, GALLERY_VERTICAL_SCALE, placementPosition, renderWallHeight, type FloorSelection } from '../lib/gallery-placement';
 import { moveWalkthrough, walkthroughObstaclesForFloor, walkthroughStaffObstacle, walkthroughStart, type WalkthroughObstacle } from '../lib/first-person';
+import { animateCharacter, createCharacter, type CharacterRig } from '../lib/characters';
 
 function standard(color: string, options: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...options });
@@ -107,7 +108,14 @@ function addInstallation(roomGroup: THREE.Group, installation: GalleryInstallati
   };
   const options: THREE.MeshStandardMaterialParameters = installation.active ? {} : { transparent: true, opacity: 0.38 };
   const color = colors[installation.kind];
-  if (installation.kind === 'area') {
+  if (installation.key === 'filodiffusione') {
+    const speakerWidth = installation.width * 0.3;
+    for (const side of [-1, 1]) {
+      addBox(roomGroup, speakerWidth, installation.height * 0.82, installation.depth, '#262d2f', installation.x + side * installation.width * 0.34, installation.height * 0.41, installation.z, { ...options, metalness: 0.35, roughness: 0.45 });
+      addCylinder(roomGroup, speakerWidth * 0.28, 0.035, installation.active ? '#b79a67' : '#666666', installation.x + side * installation.width * 0.34, installation.height * 0.55, installation.z + installation.depth * 0.55);
+    }
+    addBox(roomGroup, installation.width * 0.28, 0.16, installation.depth * 0.8, '#4a5152', installation.x, 0.18, installation.z, { ...options, emissive: installation.active ? '#6d5a2d' : '#000000', emissiveIntensity: 0.5 });
+  } else if (installation.kind === 'area') {
     addBox(roomGroup, installation.width, 0.18, installation.depth, '#b7a58a', installation.x, 0.09, installation.z, options);
     addBox(roomGroup, installation.width * 0.72, 0.82, installation.depth * 0.42, color, installation.x, 0.53, installation.z, options);
     addCylinder(roomGroup, Math.min(0.38, installation.depth * 0.18), 0.72, '#d0c3ac', installation.x - installation.width * 0.28, 0.36, installation.z + installation.depth * 0.28);
@@ -362,6 +370,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     });
 
     const staffMembers = plan.staff ?? [];
+    const staffRigs: CharacterRig[] = [];
     const staffHeight = 1.8;
     const roleColor = (role: string): string => {
       const normalized = role.toLowerCase();
@@ -388,11 +397,15 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       }
       const roomGroup = room ? roomGroups.get(room.id) : undefined;
       if (!room || !roomGroup) return;
-      const person = new THREE.Group();
+      const rig = createCharacter({
+        seed: member.id,
+        role: normalized.includes('sicurezza') ? 'security' : normalized.includes('curatore') ? 'curator' : 'staff',
+        primaryColor: roleColor(member.role),
+        detail: 'high',
+      });
+      staffRigs.push(rig);
+      const person = rig.group;
       person.position.set(localX, 0, localZ);
-      const bodyHeight = staffHeight * 0.6;
-      addCylinder(person, staffHeight * 0.1, bodyHeight, roleColor(member.role), 0, bodyHeight / 2 + staffHeight * 0.2, 0);
-      addSphere(person, staffHeight * 0.11, '#e8c9a0', 0, staffHeight * 0.94, 0);
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.34, 0.46, 28),
         new THREE.MeshBasicMaterial({ color: roleColor(member.role), side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
@@ -639,6 +652,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
           camera.position.z = next.z;
         }
       }
+      for (const rig of staffRigs) animateCharacter(rig, clock.elapsedTime, false);
       renderer.render(scene, camera);
       animationFrame = requestAnimationFrame(animate);
     };

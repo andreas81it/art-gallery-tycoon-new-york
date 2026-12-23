@@ -354,6 +354,12 @@ describe('game API', () => {
     expect(room.exhibitionCapacity).toBe(Math.max(0, Number(rawRoom.exhibition_capacity) - cafeCost));
     expect(withCafe.data.installations).toHaveLength(1);
 
+    const installedUpstairs = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'alarm', floorLevel: 1 });
+    expect(installedUpstairs.status).toBe(200);
+    expect(installedUpstairs.data.installations.installed.find((installation) => installation.key === 'alarm')?.floorLevel).toBe(1);
+    const invalidFloor = await request(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'cctv', floorLevel: 99 });
+    expect(invalidFloor.status).toBe(404);
+
     database.prepare('UPDATE gallery_rooms SET exhibition_capacity = 0 WHERE floor_id = (SELECT id FROM gallery_floors WHERE player_property_id = ? AND level = 1)').run(playerPropertyId);
     const full = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/placements/${market[1].id}`, 'PUT', { floorLevel: 1 });
     expect(full.status).toBe(409);
@@ -695,6 +701,34 @@ describe('game API', () => {
     expect(recovered.data.artwork.availability).toBe('gallery');
     expect(recovered.data.dashboard.metrics.artworkCount).toBe(1);
     expect(recovered.data.dashboard.metrics.stolenArtworks).toBe(0);
+  });
+
+  it('persists soundtrack preferences and gates gallery music behind filodiffusione', async () => {
+    const save = await newSave('gallery-audio');
+    const property = (await request<Property[]>(`/api/saves/${save.id}/properties`)).data.find((item) => item.floors === 2)!;
+    const acquired = await request<DashboardData>(`/api/saves/${save.id}/properties/${property.id}/acquire`, 'POST', { mode: 'rent' });
+    const playerPropertyId = acquired.data.properties[0].id;
+    const blocked = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/music`, 'PATCH', { genre: 'techno', enabled: true });
+    expect(blocked.status).toBe(409);
+    const installed = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations`, 'POST', { playerPropertyId, catalogKey: 'filodiffusione', floorLevel: 1 });
+    expect(installed.status).toBe(200);
+    expect(installed.data.installations.installed[0].floorLevel).toBe(1);
+    const music = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/music`, 'PATCH', { genre: 'techno', enabled: true });
+    expect(music.status).toBe(200);
+    expect(music.data.playerProperty.musicGenre).toBe('techno');
+    expect(music.data.playerProperty.musicEnabled).toBe(true);
+    const reopened = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(reopened.data.playerProperty.musicGenre).toBe('techno');
+    expect(reopened.data.playerProperty.musicEnabled).toBe(true);
+    const settings = await request<DashboardData>(`/api/saves/${save.id}/settings`, 'PATCH', { soundtrackEnabled: true, soundtrackVolume: 0.55 });
+    expect(settings.data.save.settings).toMatchObject({ quality: 'high', soundtrackEnabled: true, soundtrackVolume: 0.55 });
+    const installationId = installed.data.installations.installed[0].id;
+    const disabled = await request<{ installations: InstallationResponse }>(`/api/saves/${save.id}/installations/${installationId}`, 'PATCH', { active: false });
+    expect(disabled.status).toBe(200);
+    const afterDisable = await request<GalleryPlan>(`/api/saves/${save.id}/properties/${playerPropertyId}/plan`);
+    expect(afterDisable.data.playerProperty.musicEnabled).toBe(false);
+    const invalid = await request(`/api/saves/${save.id}/properties/${playerPropertyId}/music`, 'PATCH', { genre: 'rock', enabled: false });
+    expect(invalid.status).toBe(400);
   });
 
   it('persists settings, exports a complete backup and deletes a save', async () => {
