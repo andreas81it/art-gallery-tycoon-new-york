@@ -1,4 +1,4 @@
-import type { CityDestination } from './city.js';
+import type { CityAppointmentKind, CityDestination } from './city.js';
 
 export type PageName = 'dashboard' | 'agenda' | 'people' | 'map' | 'gallery' | 'catalog' | 'market' | 'auctions' | 'valuations' | 'operations' | 'events' | 'exhibitions' | 'finance' | 'news' | 'settings';
 
@@ -565,7 +565,7 @@ export interface EventExperience {
   simulation: EventSimulation;
 }
 
-export type AppointmentKind = 'artist_meeting' | 'collector_visit' | 'private_viewing' | 'meeting' | 'negotiation' | 'studio_visit' | 'gallery_visit' | 'auction' | 'fair' | 'vernissage' | 'critic_meeting' | 'museum_visit';
+export type AppointmentKind = CityAppointmentKind;
 export type AppointmentStatus = 'proposed' | 'accepted' | 'declined' | 'delegated' | 'done' | 'expired';
 export type AppointmentSlot = 'morning' | 'afternoon' | 'evening';
 export type AppointmentTravelStatus = 'not_requested' | 'booked' | 'in_progress' | 'arrived';

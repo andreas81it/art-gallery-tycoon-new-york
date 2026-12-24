@@ -57,6 +57,12 @@ function place(id: string, name: string, x: number, z: number): CityDestination 
     address: `${name}, SoHo`,
     description: 'Destinazione di prova collegata alla rete stradale.',
     simulated: true,
+    experience: id === 'origin' ? undefined : {
+      type: 'gallery',
+      interior: 'gallery',
+      entryLabel: 'Visita la galleria',
+      appointmentKind: 'gallery_visit',
+    },
   };
 }
 
@@ -93,11 +99,13 @@ describe('city navigation and transport API', () => {
     });
     expect(appointment.status).toBe(201);
     expect(appointment.data.destination?.id).toBe('destination');
+    expect(appointment.data.destination?.experience).toEqual(destination.experience);
     expect(appointment.data.travelStatus).toBe('not_requested');
     const created = await request<{ trip: CityTransportTrip; dashboard: DashboardData }>(`/api/saves/${save.id}/transport/trips`, 'POST', tripInput('taxi', appointment.data.id));
     expect(created.status).toBe(201);
     const trip = created.data.trip;
     expect(trip.status).toBe('waiting');
+    expect(trip.destination.experience).toEqual(destination.experience);
     expect(trip.cost).toBe(quoteTransport('taxi', 200, 40).cost);
     expect(created.data.dashboard.metrics.cash).toBeCloseTo(save.cash - trip.cost, 2);
     expect(created.data.dashboard.life.appointments[0].travelStatus).toBe('booked');
@@ -123,8 +131,15 @@ describe('city navigation and transport API', () => {
     expect(completed.data.dashboard.save.cityTimeMinutes).toBe(546);
     expect(completed.data.dashboard.life.appointments[0].travelStatus).toBe('arrived');
     expect(completed.data.dashboard.life.appointments[0].arrivedAt).not.toBeNull();
-    const backup = await request<{ data: { city_transports: unknown[] } }>(`/api/saves/${save.id}/backup`);
+    const lastArrival = await request<CityTransportTrip | null>(`/api/saves/${save.id}/transport/last-arrival`);
+    expect(lastArrival.data?.id).toBe(trip.id);
+    expect(lastArrival.data?.destination.experience).toEqual(destination.experience);
+    const backup = await request<{ data: { city_transports: { destination_json: string }[] } }>(`/api/saves/${save.id}/backup`);
     expect(backup.data.data.city_transports).toHaveLength(1);
+    expect(JSON.parse(backup.data.data.city_transports[0].destination_json).experience).toEqual(destination.experience);
+    const otherSave = await newSave('transport-arrival-isolation');
+    const isolatedArrival = await request<CityTransportTrip | null>(`/api/saves/${otherSave.id}/transport/last-arrival`);
+    expect(isolatedArrival.data).toBeNull();
     const removed = await request(`/api/saves/${save.id}`, 'DELETE');
     expect(removed.status).toBe(204);
     const remaining = database.prepare('SELECT COUNT(*) AS count FROM city_transports WHERE save_id = ?').get(save.id) as Row;
@@ -152,6 +167,9 @@ describe('city navigation and transport API', () => {
     const crossDistrict = tripInput('taxi');
     crossDistrict.destination.districtId = 'chelsea';
     expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', crossDistrict)).status).toBe(400);
+    const invalidExperience = tripInput('taxi');
+    invalidExperience.destination.experience = { type: 'unknown', interior: 'gallery', entryLabel: 'Entra' } as CityDestination['experience'];
+    expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', invalidExperience)).status).toBe(400);
   });
 
   it('validates clock deltas and preserves day rollover across transport updates', async () => {

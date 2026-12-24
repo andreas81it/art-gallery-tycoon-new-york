@@ -42,7 +42,7 @@ import { buyStudioArtwork, ensureStudioSchema, getStudioPortfolioRows, getStudio
 import { ensureActiveAuctions } from './auctions.js';
 import { ensureProductionSchema } from './production.js';
 import { GarageError, getGarage, purchaseVehicle, saveVehiclePosition, setActiveVehicle } from './garage.js';
-import { createTransportTrip, ensureTransportSchema, getActiveTransport, parseTransportDestination, TransportError, updateTransportTrip } from './transport.js';
+import { createTransportTrip, ensureTransportSchema, getActiveTransport, getLastArrival, parseTransportDestination, TransportError, updateTransportTrip } from './transport.js';
 import { advanceCityTime } from './city-time.js';
 
 class ApiError extends Error {
@@ -1270,6 +1270,11 @@ export function createApp(database: DatabaseSync) {
   app.get('/api/saves/:saveId/transport/active', (request, response) => {
     requireSave(database, request.params.saveId);
     response.json(getActiveTransport(database, request.params.saveId));
+  });
+
+  app.get('/api/saves/:saveId/transport/last-arrival', (request, response) => {
+    requireSave(database, request.params.saveId);
+    response.json(getLastArrival(database, request.params.saveId));
   });
 
   app.post('/api/saves/:saveId/transport/trips', (request, response) => {

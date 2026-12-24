@@ -156,12 +156,13 @@ function createSculpture(artwork: Artwork): THREE.Group {
   return group;
 }
 
-export function GalleryScene({ plan, placements, selectedFloor, saveId, quality }: {
+export function GalleryScene({ plan, placements, selectedFloor, saveId, quality, loadArtworkTextures = true }: {
   plan: GalleryPlan;
   placements: ArtworkPlacement[];
   selectedFloor: FloorSelection;
   saveId: string;
   quality: 'high' | 'medium' | 'low';
+  loadArtworkTextures?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const setView = useRef<(mode: 'perspective' | 'top') => void>(() => undefined);
@@ -245,6 +246,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
     const staffObstacles: { floorLevel: number; obstacle: WalkthroughObstacle }[] = [];
     const textureLoader = new THREE.TextureLoader();
     const loadTexture = (artwork: Artwork, material: THREE.MeshStandardMaterial) => {
+      if (!loadArtworkTextures) return;
       textureLoader.load(api.artworkAsset(saveId, artwork), (texture) => {
         if (disposed) { texture.dispose(); return; }
         texture.colorSpace = THREE.SRGBColorSpace;
@@ -362,7 +364,8 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       const frameH = Math.max(0.3, Math.min(maxFrameH, size.height * scale));
       const centerY = Math.min(ceiling - frameH / 2 - 0.15, Math.max(frameH / 2 + 0.3, 1.5));
       addBox(anchor, frameW + 0.1, frameH + 0.1, 0.08, artwork.imageSeed % 2 ? '#b39762' : '#262b27', 0, centerY, 0, { metalness: 0.35, roughness: 0.4 });
-      const material = standard('#ffffff', { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
+      const fallbackColor = new THREE.Color().setHSL((artwork.imageSeed % 100) / 100, 0.42, 0.42).getStyle();
+      const material = standard(loadArtworkTextures ? '#ffffff' : fallbackColor, { emissive: artwork.category === 'Arte digitale' ? '#332211' : '#000000' });
       const picture = new THREE.Mesh(new THREE.PlaneGeometry(frameW, frameH), material);
       picture.position.set(0, centerY, 0.05);
       anchor.add(picture);
@@ -691,7 +694,7 @@ export function GalleryScene({ plan, placements, selectedFloor, saveId, quality 
       changeWalkFloor.current = () => undefined;
       lockWalkthrough.current = () => undefined;
     };
-  }, [plan, placements, selectedFloor, saveId, quality]);
+  }, [plan, placements, selectedFloor, saveId, quality, loadArtworkTextures]);
 
   const currentWalkFloor = selectedFloor === 'all' ? walkFloor : selectedFloor;
   const currentFloorName = plan.floors.find((floor) => floor.level === currentWalkFloor)?.name ?? 'Piano terra';

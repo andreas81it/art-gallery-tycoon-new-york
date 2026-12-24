@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Building2, Camera, Car, Compass, Expand,
-  GalleryHorizontalEnd, Gauge, Hand, Info, KeyRound, Map as MapIcon, MapPin, Minus, Plus,
+  DoorOpen, GalleryHorizontalEnd, Gauge, Hand, Info, KeyRound, Map as MapIcon, MapPin, Minus, Plus,
   RotateCcw, Search, Volume2, Warehouse, X, Clock, Navigation,
 } from 'lucide-react';
 import {
@@ -42,6 +42,7 @@ import {
 import { api } from '../../lib/api';
 import { loadCityDistrict, loadCityIndex } from '../../lib/city/data';
 import { destinationsForDistrict } from '../../lib/city/destinations';
+import { useCityProfessionalDirectory } from '../../lib/city/use-professional-directory';
 import { RoadNetworkManager } from '../../lib/city/road-network';
 import { RoutePlanner } from '../../lib/city/route-planner';
 import { buildNavigation, navigationFromPoints, navigationProgress, type CityNavigation } from '../../lib/city/navigation';
@@ -53,6 +54,7 @@ import { EmptyState, LoadingBlock } from '../ui';
 import { CityGaragePanel } from './CityGaragePanel';
 import { CityStrategicMap } from './CityStrategicMap';
 import { CityTransportPanel } from './CityTransportPanel';
+import { CityDestinationExperience } from './CityDestinationExperience';
 
 const EXPLORE_CAMERA_MODES: CityCameraMode[] = ['top', 'isometric', 'free', 'cinematic'];
 const DRIVING_CAMERA_MODES: CityCameraMode[] = ['chase', 'cockpit', 'cinematic', 'top'];
@@ -109,6 +111,9 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const [activeTrip, setActiveTrip] = useState<CityTransportTrip | null>(null);
   const [transportBusy, setTransportBusy] = useState(false);
   const [appointmentId, setAppointmentId] = useState<string | null>(null);
+  const [lastArrival, setLastArrival] = useState<CityTransportTrip | null>(null);
+  const [experienceDestination, setExperienceDestination] = useState<CityDestination | null>(null);
+  const [experienceArrived, setExperienceArrived] = useState(false);
   const canvasContainer = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CityWorldManager | null>(null);
   const loadSequence = useRef(0);
@@ -127,7 +132,8 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const saveId = dashboard.save.id;
   const dashboardRef = useRef(dashboard);
   dashboardRef.current = dashboard;
-  const destinations = useMemo(() => data ? destinationsForDistrict(data, properties) : [], [data, properties]);
+  const { directory, error: directoryError, reload: reloadDirectory } = useCityProfessionalDirectory(saveId);
+  const destinations = useMemo(() => data ? destinationsForDistrict(data, properties, directory) : [], [data, properties, directory]);
   cameraModeRef.current = cameraMode;
 
   const updateGarage = useCallback((next: CityGarage) => {
@@ -144,6 +150,10 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (directoryError) notify(`Directory professionale non completa: ${directoryError}`, 'error');
+  }, [directoryError, notify]);
 
   useEffect(() => {
     let active = true;
@@ -203,6 +213,15 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       if (sequence === loadSequence.current) setLoadingDistrict(false);
     }
   }, [notify, updateActiveTrip]);
+
+  useEffect(() => {
+    let active = true;
+    setLastArrival(null);
+    api.lastArrival(saveId).then((trip) => {
+      if (active) setLastArrival(trip);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [saveId]);
 
   useEffect(() => {
     let active = true;
@@ -305,6 +324,30 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     ? navigationProgress(navigation, transportTelemetry, transportTelemetry.progress * navigation.distance)
     : null,
   [navigation, transportRunning, transportTelemetry]);
+  const nearbyDestination = useMemo(() => {
+    if (!data || transportRunning || !telemetry.vehicleId || (!telemetry.driving && !telemetry.parked)) return null;
+    let nearest: CityDestination | null = null;
+    let nearestDistance = 60;
+    for (const destination of destinations) {
+      if (!destination.experience) continue;
+      const distance = Math.hypot(destination.x - telemetry.x, destination.z - telemetry.z);
+      if (distance < nearestDistance) {
+        nearest = destination;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }, [data, destinations, telemetry.vehicleId, telemetry.driving, telemetry.parked, telemetry.x, telemetry.z, transportRunning]);
+  const completedArrivalId = activeTrip?.status === 'completed' ? activeTrip.destination.id : null;
+  const storedArrivalId = lastArrival && data && lastArrival.destination.districtId === data.id ? lastArrival.destination.id : null;
+  const arrivalDestinationId = completedArrivalId ?? nearbyDestination?.id ?? storedArrivalId;
+  const inspectorArrived = Boolean(inspectorDestination?.experience && (inspectorDestination.experience.type === 'owned_gallery' || inspectorDestination.id === arrivalDestinationId));
+
+  function openDestinationExperience(destination: CityDestination, arrived: boolean) {
+    if (!destination.experience) return;
+    setExperienceDestination(destination);
+    setExperienceArrived(arrived || destination.experience.type === 'owned_gallery');
+  }
 
   useEffect(() => {
     if (activeTrip && data?.id === activeTrip.destination.districtId) {
@@ -387,6 +430,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       worldRef.current?.addExternalCityMinutes(trip.travelGameMinutes + (waitApplied ? 0 : trip.waitGameMinutes));
       transportWaitApplied.current.delete(trip.id);
       updateActiveTrip(result.trip);
+      setLastArrival(result.trip);
       if (result.dashboard) onDashboard(result.dashboard);
       if (trip.mode === 'automatic') updateGarage(await api.garage(saveId));
       startedTransportRef.current = null;
@@ -450,6 +494,10 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       setWorldReady(false);
     };
   }, [view, data, destinations, quality, handleWorldSelect, handleStats, handleCameraChange, handleWorldError, handleVehicleTelemetry, handleVehiclePersist, handleVehicleNotice, handleTransportTelemetry, handleTransportStart, handleTransportProgress, handleTransportArrived, handleLifeTelemetry, handleCityClockPersist]);
+
+  useEffect(() => {
+    worldRef.current?.setPaused(Boolean(experienceDestination));
+  }, [experienceDestination, worldReady]);
 
   useEffect(() => {
     if (!worldReady) return;
@@ -694,7 +742,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   return (
     <div className="city-experience">
-      <div className="info-banner"><Info size={17} /><p><strong>Fase 4 · città viva.</strong> Traffico NPC direzionale, semafori, pedoni, ciclo giorno/notte e meteo locale sono attivi nell’esplorazione 3D. La simulazione è limitata per qualità e distanza; gli interni e le interazioni professionali complete restano nella Fase 5.</p></div>
+      <div className="info-banner"><Info size={17} /><p><strong>Fasi 4–5 · città viva e destinazioni.</strong> Traffico NPC, semafori, pedoni, meteo e interni 3D sono attivi. Le azioni professionali si sbloccano dopo l’arrivo; gli interni OSM e le collezioni NPC non simulate sono dichiarati procedurali.</p></div>
       <div className="city-toolbar panel">
         <div className="city-view-tabs" role="tablist" aria-label="Vista della città">
           <button role="tab" aria-selected={view === 'map' && !garageOpen} className={cx(view === 'map' && !garageOpen && 'active')} onClick={() => { setGarageOpen(false); setView('map'); }}><MapIcon size={15} /> Mappa generale</button>
@@ -715,7 +763,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
           </section>
           <aside className="city-map-sidebar">
             <section className="panel city-district-detail">
-              <span className="eyebrow">NEW YORK · FASE 4</span>
+              <span className="eyebrow">NEW YORK · FASE 5</span>
               <h2>{districtSummary?.name ?? 'Scegli un quartiere'}</h2>
               <p className="city-map-clock"><Clock size={14} /> Orario cittadino · {cityTime}</p>
               {activeTrip && (activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') && <div className="city-map-active-trip" data-trip-id={activeTrip.id}><Navigation size={16} /><div><strong>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</strong><span>{activeTrip.destination.name} · {Math.round(activeTrip.progress * 100)}%</span></div><button className="button button-primary button-small" onClick={resumeTransport}>Riprendi</button></div>}
@@ -739,7 +787,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
             <label className="city-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cerca galleria, museo, indirizzo…" aria-label="Cerca destinazioni" />{search && <button onClick={() => setSearch('')} aria-label="Cancella ricerca"><X size={13} /></button>}</label>
             <div className="city-kind-filters">{(['all', 'property', 'gallery', 'museum', 'other'] as const).map((kind) => <button key={kind} className={cx(kindFilter === kind && 'active')} onClick={() => setKindFilter(kind)}>{kind === 'all' ? 'Tutti' : kind === 'property' ? 'Immobili' : kind === 'gallery' ? 'Gallerie' : kind === 'museum' ? 'Musei' : 'Altri'}</button>)}</div>
             <div className="city-destination-list">
-              {filteredDestinations.map((destination) => <button key={destination.id} className={cx('city-destination-card', selectedId === destination.id && 'active')} onClick={() => chooseDestination(destination.id)}><span className={cx('city-destination-kind', `kind-${destination.kind}`)}>{destination.kindLabel}</span><strong>{destination.name}</strong><small>{destination.address || `${destination.lat.toFixed(5)}, ${destination.lon.toFixed(5)}`}</small>{destination.simulated && <em>Posizione di gioco simulata</em>}</button>)}
+              {filteredDestinations.map((destination) => <button key={destination.id} data-destination-id={destination.id} data-entity-id={destination.entityId ?? ''} data-experience-type={destination.experience?.type ?? ''} className={cx('city-destination-card', selectedId === destination.id && 'active')} onClick={() => chooseDestination(destination.id)}><span className={cx('city-destination-kind', `kind-${destination.kind}`)}>{destination.kindLabel}</span><strong>{destination.name}</strong><small>{destination.address || `${destination.lat.toFixed(5)}, ${destination.lon.toFixed(5)}`}</small>{destination.simulated && <em>Posizione di gioco simulata</em>}</button>)}
               {filteredDestinations.length === 0 && <EmptyState title="Nessuna destinazione" description="Modifica la ricerca o il filtro per vedere altri luoghi." />}
             </div>
           </aside>}
@@ -756,6 +804,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
               <small>Zone near/middle/far · aderenza {Math.round(lifeTelemetry.grip * 100)}% · visibilità {Math.round(lifeTelemetry.visibility)} m</small>
             </div>}
             {activeVehicle && !transportRunning && <button className="city-vehicle-entry" disabled={!worldReady || garageBusy} onClick={() => telemetry.driving ? worldRef.current?.exitActiveVehicle() : worldRef.current?.enterActiveVehicle()}><KeyRound size={14} />{telemetry.driving ? 'Esci dall’auto · E' : `Guida ${activeSpecs?.name ?? 'auto'} · E`}</button>}
+            {nearbyDestination && !transportRunning && !garageOpen && <button className="city-nearby-destination" data-nearby-destination={nearbyDestination.id} onClick={() => { setSelectedId(nearbyDestination.id); openDestinationExperience(nearbyDestination, true); }}><DoorOpen size={15} /><span>Destinazione vicina<strong>{nearbyDestination.name}</strong></span><b>{nearbyDestination.experience?.entryLabel}</b></button>}
             {(telemetry.driving || garageOpen) && telemetry.vehicleId && <div className="city-drive-hud" data-x={telemetry.x} data-z={telemetry.z} data-heading={telemetry.heading} data-speed={telemetry.speedKmh} data-gear={telemetry.gear}>
               <div className="city-speed-block"><Gauge size={17} /><strong className="city-speed-value">{speed}</strong><span>km/h</span><b>{telemetry.gear}</b></div>
               <span>{activeSpecs?.brand} {activeSpecs?.name}</span>
@@ -796,17 +845,22 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
               <span className={cx('city-inspector-kind', `kind-${inspectorDestination.kind}`)}>{inspectorDestination.kindLabel}</span>
               <p className="city-inspector-address"><MapPin size={14} /> {inspectorDestination.address || `${inspectorDestination.lat.toFixed(5)}, ${inspectorDestination.lon.toFixed(5)}`}</p>
               <p className="city-inspector-description">{inspectorDestination.description}</p>
-              {inspectorDestination.simulated && <div className="city-simulated-note">Indirizzo e disponibilità sono dati di gioco simulati, non un annuncio reale.</div>}
+              {inspectorDestination.simulated && <div className="city-simulated-note">{inspectorDestination.kind === 'property' && inspectorDestination.status === 'available' ? 'Indirizzo e disponibilità sono dati di gioco simulati, non un annuncio reale.' : 'La posizione è simulata. Entità, azioni e dati economici indicati nell’esperienza provengono dal salvataggio quando disponibili.'}</div>}
+              {inspectorDestination.experience && <div className="city-entry-action">
+                <button className={cx('button', 'button-full', inspectorArrived ? 'button-primary' : 'button-outline')} data-destination-experience={inspectorDestination.experience.type} onClick={() => openDestinationExperience(inspectorDestination, inspectorArrived)}><DoorOpen size={15} /> {inspectorArrived ? inspectorDestination.experience.entryLabel : 'Esplora l’interno in anteprima'}</button>
+                <p>{inspectorArrived ? 'Arrivo o prossimità verificata: le azioni operative sono abilitate.' : 'Raggiungi il luogo in auto o con un trasporto per abilitare visite e operazioni in città.'}</p>
+              </div>}
               {access && <div className="city-access-card"><span className="eyebrow">ACCESSO ALLA RETE STRADALE</span><strong>{Math.round(access.distance)} m dal nodo OSM più vicino</strong><span>Nodo {access.node.id} · {access.node.lon.toFixed(5)}, {access.node.lat.toFixed(5)}</span><small>Il navigatore A* usa questo accesso e mostra il percorso completo nel pannello trasporti.</small></div>}
               {selected && !activeTrip && <button className="button button-primary button-full" onClick={exploreSelected}><Expand size={15} /> Centra la vista 3D</button>}
-              {selected?.kind === 'property' && selected.status !== 'available' && <button className="button button-outline button-full" onClick={() => navigate('gallery')}><Building2 size={15} /> Apri la mia galleria 3D</button>}
-              <CityTransportPanel navigation={navigation} origin={origin} destination={inspectorDestination} position={panelPosition} activeTrip={activeTrip} telemetry={transportTelemetry} running={transportRunning} busy={transportBusy} hasPersonalVehicle={Boolean(activeVehicle)} error={routeError} appointmentId={appointmentId ?? activeTrip?.appointmentId ?? null} onNavigate={startNavigation} onBook={(mode) => void bookTransport(mode)} onResume={resumeTransport} onSkip={() => worldRef.current?.skipTransport()} onCancel={() => void cancelTransport()} onDismiss={dismissTransport} onOpenAppointment={() => navigate('agenda')} />
+              {selected?.kind === 'property' && selected.status !== 'available' && <button className="button button-outline button-full" onClick={() => navigate('gallery')}><Building2 size={15} /> Gestisci la mia galleria</button>}
+              <CityTransportPanel navigation={navigation} origin={origin} destination={inspectorDestination} position={panelPosition} activeTrip={activeTrip} telemetry={transportTelemetry} running={transportRunning} busy={transportBusy} hasPersonalVehicle={Boolean(activeVehicle)} error={routeError} appointmentId={appointmentId ?? activeTrip?.appointmentId ?? null} onNavigate={startNavigation} onBook={(mode) => void bookTransport(mode)} onResume={resumeTransport} onSkip={() => worldRef.current?.skipTransport()} onCancel={() => void cancelTransport()} onDismiss={dismissTransport} onOpenAppointment={() => navigate('agenda')} onEnter={() => openDestinationExperience(inspectorDestination, true)} />
             </> : <EmptyState icon={<MapPin size={25} />} title="Seleziona un luogo" description="Clicca un marker nella scena o una destinazione nell’elenco per vedere dettagli e accesso stradale." />}
             <div className="city-inspector-footer"><span className="eyebrow">FONTE GEOGRAFICA</span><p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · ODbL 1.0</p><small>Estratto locale {data?.source.osmTimestamp?.slice(0, 10) ?? 'non disponibile'} · geometria procedurale originale</small></div>
           </aside>}
         </div>
       )}
       <footer className="city-attribution-footer">Dati geografici © OpenStreetMap contributors, ODbL 1.0 · Veicoli e asset 3D procedurali originali · Nessuna API commerciale · <button onClick={() => { setGarageOpen(false); setView('map'); }}>Mappa generale</button></footer>
+      {experienceDestination && <CityDestinationExperience key={`${experienceDestination.id}:${experienceArrived}`} saveId={saveId} destination={experienceDestination} dashboard={dashboard} quality={quality} arrived={experienceArrived} onClose={() => setExperienceDestination(null)} onDashboard={onDashboard} notify={notify} navigate={navigate} onChanged={reloadDirectory} />}
     </div>
   );
 }
