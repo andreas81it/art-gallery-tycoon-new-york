@@ -144,3 +144,5 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - Playwright: Apache-2.0.
 
 The respective package license files remain the authoritative complete notices for these dependencies. OpenStreetMap data is covered separately by ODbL 1.0 in `public/data/ATTRIBUTION.md` and `public/data/city/ATTRIBUTION.md`.
+
+The Fase 6 SoHo–Tribeca graph in `public/data/city/routing.json` is an ODbL derivative of the checked-in OSM district extracts. `scripts/build_city_routing.py` uses only the Python standard library and works offline. The routing, district-transition and transport code adds no npm package, commercial asset, paid API or API key; no additional third-party license is introduced.

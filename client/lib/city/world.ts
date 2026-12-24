@@ -69,6 +69,7 @@ export class CityWorldManager {
   private audioContext: AudioContext | null = null;
   private frame = 0;
   private disposed = false;
+  private suspended = false;
   private paused = false;
   private data: CityDistrictData | null = null;
   private geometry: CityGeometryResult | null = null;
@@ -200,6 +201,7 @@ export class CityWorldManager {
   }
 
   setGarage(garage: CityGarage): void {
+    if (this.disposed || this.suspended) return;
     this.vehicles.setGarage(garage);
   }
 
@@ -219,8 +221,28 @@ export class CityWorldManager {
     this.life.flushClock(performance.now() / 1000);
   }
 
+  suspend(): void {
+    if (this.disposed || this.suspended) return;
+    this.suspended = true;
+    this.paused = true;
+    this.keys.clear();
+    this.pendingKeys.clear();
+    this.vehicles.clearTouch();
+    this.flushCityClock();
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+  }
+
+  resume(): void {
+    if (this.disposed || !this.suspended) return;
+    this.suspended = false;
+    this.paused = false;
+    this.lastFrameAt = 0;
+    this.frame = requestAnimationFrame(this.animate);
+  }
+
   setPaused(paused: boolean): void {
-    if (this.disposed || this.paused === paused) return;
+    if (this.disposed || this.suspended || this.paused === paused) return;
     this.paused = paused;
     this.keys.clear();
     this.pendingKeys.clear();
@@ -253,6 +275,7 @@ export class CityWorldManager {
   }
 
   startTransport(trip: CityTransportTrip, navigation: CityNavigation): boolean {
+    if (this.disposed || this.suspended) return false;
     if (this.vehicles.isDriving) {
       this.options.onVehicleNotice?.('Esci dall’automobile prima di prenotare un altro trasporto.', 'error');
       return false;
@@ -262,7 +285,7 @@ export class CityWorldManager {
       this.options.onVehicleNotice?.('Seleziona un’automobile attiva nel garage.', 'error');
       return false;
     }
-    this.transport.start(trip, navigation, active ? { catalogKey: active.catalogKey, color: active.color } : undefined);
+    this.transport.start(trip, navigation, active ? { catalogKey: active.catalogKey, color: active.color } : undefined, this.data?.id);
     this.vehicles.root.visible = trip.mode !== 'automatic';
     this.keys.clear();
     this.pendingKeys.clear();
@@ -276,10 +299,11 @@ export class CityWorldManager {
   }
 
   skipTransport(): void {
-    this.transport.skip();
+    if (!this.disposed && !this.suspended) this.transport.skip();
   }
 
   clearTransport(): void {
+    if (this.disposed || this.suspended) return;
     this.transport.clear();
     this.vehicles.root.visible = true;
     this.controls.enabled = true;
@@ -312,6 +336,7 @@ export class CityWorldManager {
   }
 
   enterActiveVehicle(): boolean {
+    if (this.disposed || this.suspended) return false;
     if (this.transport.active) {
       this.options.onVehicleNotice?.('Il trasferimento automatico è già in corso.', 'error');
       return false;
@@ -329,6 +354,7 @@ export class CityWorldManager {
   }
 
   exitActiveVehicle(): boolean {
+    if (this.disposed || this.suspended) return false;
     if (!this.vehicles.exit()) return false;
     this.keys.clear();
     this.pendingKeys.clear();
@@ -340,19 +366,19 @@ export class CityWorldManager {
   }
 
   toggleParked(): boolean {
-    return this.vehicles.toggleParked();
+    return !this.disposed && !this.suspended && this.vehicles.toggleParked();
   }
 
   resetVehicle(): void {
-    this.vehicles.reset();
+    if (!this.disposed && !this.suspended) this.vehicles.reset();
   }
 
   setTouchControl(control: VehicleTouchControl, pressed: boolean): void {
-    this.vehicles.setTouchControl(control, pressed);
+    if (!this.disposed && !this.suspended) this.vehicles.setTouchControl(control, pressed);
   }
 
   flushVehicle(): void {
-    this.vehicles.flush();
+    if (!this.disposed && !this.suspended) this.vehicles.flush();
   }
 
   focusVehicle(): void {
@@ -660,6 +686,7 @@ export class CityWorldManager {
   };
 
   private onPageHide = (): void => {
+    if (this.suspended || this.disposed) return;
     this.flushCityClock();
     this.vehicles.flush();
   };
@@ -704,7 +731,7 @@ export class CityWorldManager {
   }
 
   private animate = (time: number): void => {
-    if (this.disposed || this.paused) return;
+    if (this.disposed || this.suspended || this.paused) return;
     this.frame = requestAnimationFrame(this.animate);
     const delta = this.lastFrameAt ? Math.min(0.2, Math.max(0.001, (time - this.lastFrameAt) / 1000)) : 0.001;
     this.lastFrameAt = time;
@@ -770,7 +797,7 @@ export class CityWorldManager {
     }
   };
 
-  dispose(): void {
+  dispose(flushVehicle = true): void {
     this.disposed = true;
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
@@ -783,7 +810,7 @@ export class CityWorldManager {
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.controls.dispose();
-    this.vehicles.dispose();
+    this.vehicles.dispose(flushVehicle && !this.suspended);
     this.transport.dispose();
     this.life.dispose();
     this.setRoute(null);

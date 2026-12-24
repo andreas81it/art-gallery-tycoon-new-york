@@ -1,4 +1,5 @@
 import type { CityPoint } from '../../../shared/city';
+import { projectCityPoint, type CityDistrictData, type CityDistrictId } from '../../../shared/city';
 import type { CityTransportRoutePoint } from '../../../shared/transport';
 import type { RoadNetworkManager } from './road-network';
 import type { CityRoute } from './route-planner';
@@ -49,7 +50,7 @@ function turnLabel(kind: NavigationInstructionKind): string {
   return 'Prosegui dritto';
 }
 
-export function buildNavigation(route: CityRoute, network: RoadNetworkManager): CityNavigation {
+export function buildNavigation(route: CityRoute, network: RoadNetworkManager, districtForNode?: (nodeId: number) => CityDistrictId | undefined): CityNavigation {
   const points: CityTransportRoutePoint[] = [];
   let distance = 0;
   let durationSeconds = 0;
@@ -70,6 +71,8 @@ export function buildNavigation(route: CityRoute, network: RoadNetworkManager): 
       roadName: edge?.name || 'Accesso stradale',
       distance,
       durationSeconds,
+      nodeId: node.id,
+      districtId: districtForNode?.(node.id),
     });
   }
   const instructions: NavigationInstruction[] = [];
@@ -124,6 +127,18 @@ export function navigationFromPoints(points: CityTransportRoutePoint[], distance
   return { points, instructions, distance, durationSeconds };
 }
 
+export function projectNavigationPoints(points: CityTransportRoutePoint[], district: CityDistrictData): CityTransportRoutePoint[] {
+  return points.map((point) => ({
+    ...point,
+    ...projectCityPoint(point.lon, point.lat, district.projection),
+  }));
+}
+
+export function navigationForDistrict(points: CityTransportRoutePoint[], district: CityDistrictData, distance?: number, durationSeconds?: number): CityNavigation {
+  const projected = projectNavigationPoints(points, district);
+  return navigationFromPoints(projected, distance ?? points[points.length - 1]?.distance, durationSeconds ?? points[points.length - 1]?.durationSeconds);
+}
+
 export function navigationProgress(navigation: CityNavigation, point: CityPoint, traveledHint?: number): NavigationProgress {
   let bestDistance = Number.POSITIVE_INFINITY;
   let bestTraveled = traveledHint ?? 0;
@@ -174,6 +189,8 @@ export function interpolationForDistance(navigation: CityNavigation, distance: n
       lat: start.lat + (end.lat - start.lat) * fraction,
       distance: target,
       durationSeconds: start.durationSeconds + (end.durationSeconds - start.durationSeconds) * fraction,
+      nodeId: fraction >= 1 ? end.nodeId : start.nodeId,
+      districtId: fraction >= 1 ? end.districtId : start.districtId,
     },
     heading: Math.atan2(end.x - start.x, end.z - start.z),
     segment,

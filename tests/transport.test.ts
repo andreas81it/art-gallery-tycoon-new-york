@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
-import type { CityDestination } from '../shared/city';
+import { CITY_DISTRICT_PROJECTIONS, projectCityPoint, type CityDestination } from '../shared/city';
 import { quoteTransport, type CityTransportRoutePoint, type CityTransportTrip } from '../shared/transport';
 import type { Appointment, DashboardData, SaveSummary } from '../shared/types';
 import type { CityGarage } from '../shared/vehicle';
@@ -76,6 +76,30 @@ function route(): CityTransportRoutePoint[] {
 
 function tripInput(mode: 'taxi' | 'chauffeur' | 'automatic', appointmentId: string | null = null) {
   return { mode, origin: place('origin', 'Galleria Mercer', 0, 0), destination: place('destination', 'Galleria Greene', 100, 100), route: route(), appointmentId };
+}
+
+function crossTripInput(mode: 'taxi' | 'chauffeur' | 'automatic' = 'taxi') {
+  const origin = place('origin', 'Galleria Mercer', 0, 0);
+  const finalLon = -74.003 + 100 / CITY_DISTRICT_PROJECTIONS.soho.metersPerDegreeLon;
+  const finalLat = 40.7233 - 100 / CITY_DISTRICT_PROJECTIONS.soho.metersPerDegreeLat;
+  const finalPoint = projectCityPoint(finalLon, finalLat, CITY_DISTRICT_PROJECTIONS.tribeca);
+  const destination: CityDestination = {
+    ...place('destination', 'Galleria Tribeca', finalPoint.x, finalPoint.z),
+    districtId: 'tribeca',
+    lon: finalLon,
+    lat: finalLat,
+  };
+  return {
+    mode,
+    origin,
+    destination,
+    appointmentId: null,
+    route: [
+      { x: 0, z: 0, lon: -74.003, lat: 40.7233, roadName: 'Broadway', distance: 0, durationSeconds: 0, nodeId: 1, districtId: 'soho' as const },
+      { x: 100, z: 0, lon: -74.003 + 100 / CITY_DISTRICT_PROJECTIONS.soho.metersPerDegreeLon, lat: 40.7233, roadName: 'Broadway', distance: 100, durationSeconds: 20, nodeId: 2, districtId: 'soho' as const },
+      { x: 100, z: 100, lon: finalLon, lat: finalLat, roadName: 'West Broadway', distance: 200, durationSeconds: 40, nodeId: 3, districtId: 'tribeca' as const },
+    ],
+  };
 }
 
 describe('city navigation and transport API', () => {
@@ -220,5 +244,69 @@ describe('city navigation and transport API', () => {
     expect(completed.status).toBe(200);
     const garage = await request<CityGarage>(`/api/saves/${save.id}/garage`);
     expect(garage.data.vehicles[0]).toMatchObject({ districtId: 'soho', x: 100, z: 100, heading: 1.4, parked: true, positionInitialized: true });
+  });
+
+  it('persists a SoHo–Tribeca taxi across districts and rejects unsupported inter-district requests', async () => {
+    const save = await newSave('transport-interdistrict');
+    const input = crossTripInput('taxi');
+    const created = await request<{ trip: CityTransportTrip; dashboard: DashboardData }>(`/api/saves/${save.id}/transport/trips`, 'POST', input);
+    expect(created.status).toBe(201);
+    expect(created.data.trip.districtIds).toEqual(['soho', 'tribeca']);
+    expect(created.data.trip.cost).toBe(quoteTransport('taxi', 200, 40).cost);
+    const tripId = created.data.trip.id;
+    const started = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'start', position: { districtId: 'soho', x: 0, z: 0, heading: 0 },
+    });
+    expect(started.status).toBe(200);
+    const progress = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'progress', progress: 0.5, position: { districtId: 'tribeca', x: input.destination.x, z: input.destination.z, heading: 1 },
+    });
+    expect(progress.status).toBe(200);
+    expect(progress.data.trip.position?.districtId).toBe('tribeca');
+    const completed = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'complete', position: { districtId: 'tribeca', x: input.destination.x, z: input.destination.z, heading: 1 },
+    });
+    expect(completed.status).toBe(200);
+    expect(completed.data.trip.position).toMatchObject({ districtId: 'tribeca', x: input.destination.x, z: input.destination.z });
+    const lastArrival = await request<CityTransportTrip | null>(`/api/saves/${save.id}/transport/last-arrival`);
+    expect(lastArrival.data?.districtIds).toEqual(['soho', 'tribeca']);
+
+    const automatic = await request(`/api/saves/${save.id}/transport/trips`, 'POST', crossTripInput('automatic'));
+    expect(automatic.status).toBe(409);
+    const chelsea = crossTripInput('taxi');
+    chelsea.origin.districtId = 'chelsea';
+    chelsea.route[0].districtId = 'chelsea';
+    expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', chelsea)).status).toBe(400);
+    const missingDistrict = crossTripInput('taxi');
+    delete missingDistrict.route[1].districtId;
+    expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', missingDistrict)).status).toBe(400);
+    const unsupportedIntermediate = crossTripInput('taxi');
+    unsupportedIntermediate.route[1].districtId = 'chelsea';
+    expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', unsupportedIntermediate)).status).toBe(400);
+  });
+
+  it('supports chauffeur progress and arrival across SoHo and Tribeca', async () => {
+    const save = await newSave('transport-interdistrict-chauffeur');
+    const input = crossTripInput('chauffeur');
+    const created = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips`, 'POST', input);
+    expect(created.status).toBe(201);
+    const tripId = created.data.trip.id;
+    expect((await request(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'start', position: { districtId: 'tribeca', x: input.destination.x, z: input.destination.z, heading: 0 },
+    })).status).toBe(400);
+    expect((await request(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'start', position: { districtId: 'soho', x: 0, z: 0, heading: 0 },
+    })).status).toBe(200);
+    expect((await request(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'progress', progress: 0.5, position: { districtId: 'tribeca', x: input.destination.x, z: input.destination.z, heading: 1 },
+    })).status).toBe(200);
+    expect((await request(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'complete', position: { districtId: 'soho', x: 0, z: 0, heading: 0 },
+    })).status).toBe(400);
+    const completed = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'complete', position: { districtId: 'tribeca', x: input.destination.x, z: input.destination.z, heading: 1 },
+    });
+    expect(completed.status).toBe(200);
+    expect(completed.data.trip.position?.districtId).toBe('tribeca');
   });
 });

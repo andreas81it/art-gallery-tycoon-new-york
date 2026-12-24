@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { projectCityPoint, type CityDistrictData, type CityRoad } from '../shared/city';
+import { convertCityPoint, projectCityPoint, type CityDistrictData, type CityRoad, type CityRoutingData } from '../shared/city';
 import { RoadNetworkManager } from '../client/lib/city/road-network';
 import { RoutePlanner } from '../client/lib/city/route-planner';
-import { buildNavigation, interpolationForDistance, navigationFromPoints, navigationProgress } from '../client/lib/city/navigation';
+import { buildNavigation, interpolationForDistance, navigationForDistrict, navigationFromPoints, navigationProgress } from '../client/lib/city/navigation';
 import { parseTransportRoute } from '../server/transport';
+import { vehicleDistrictTransition } from '../client/lib/city/district-transition';
+import { VehicleCollisionManager } from '../client/lib/city/vehicle-collisions';
+import { createVehicleMotionState } from '../client/lib/city/vehicle-controller';
+import { VEHICLE_CATALOG_BY_KEY, type CityVehicleTelemetry } from '../shared/vehicle';
 
 function road(id: number, nodes: number[], overrides: Partial<CityRoad> = {}): CityRoad {
   return {
@@ -119,6 +123,56 @@ describe('city road network and A* routing', () => {
     expect(route).not.toBeNull();
     expect(route!.distance).toBeGreaterThan(500);
     expect(network.degree(route!.endNode.id)).toBeGreaterThan(0);
+  });
+
+  it('routes continuously between SoHo and Tribeca with district-aware, reprojectable points', () => {
+    const routing = JSON.parse(readFileSync(new URL('../public/data/city/routing.json', import.meta.url), 'utf8')) as CityRoutingData;
+    const soho = JSON.parse(readFileSync(new URL('../public/data/city/soho.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const tribeca = JSON.parse(readFileSync(new URL('../public/data/city/tribeca.json', import.meta.url), 'utf8')) as CityDistrictData;
+    expect(routing.districtIds).toEqual(['soho', 'tribeca']);
+    expect(routing.counts.sharedNodes).toBeGreaterThan(0);
+    expect(routing.counts.sharedRoads).toBeGreaterThan(0);
+    const network = new RoadNetworkManager(routing);
+    const planner = new RoutePlanner(network);
+    const start = projectCityPoint(soho.center[0], soho.center[1], routing.projection);
+    const end = projectCityPoint(tribeca.center[0], tribeca.center[1], routing.projection);
+    const route = planner.findRouteBetweenPoints(start, end);
+    expect(route).not.toBeNull();
+    expect(route!.distance).toBeGreaterThan(500);
+    const reverse = planner.findRouteBetweenPoints(end, start);
+    expect(reverse).not.toBeNull();
+    expect(reverse!.distance).toBeGreaterThan(500);
+    const navigation = buildNavigation(route!, network, (nodeId) => routing.nodeDistricts[String(nodeId)]);
+    navigation.points[0].districtId = 'soho';
+    navigation.points[navigation.points.length - 1].districtId = 'tribeca';
+    expect(new Set(navigation.points.map((point) => point.districtId))).toEqual(new Set(['soho', 'tribeca']));
+    expect(navigation.points.every((point) => Number.isInteger(point.nodeId))).toBe(true);
+    expect(() => parseTransportRoute(navigation.points)).not.toThrow();
+    const localized = navigationForDistrict(navigation.points, tribeca, navigation.distance, navigation.durationSeconds);
+    expect(localized.distance).toBeCloseTo(navigation.distance);
+    expect(localized.points[0].x).toBeCloseTo(projectCityPoint(navigation.points[0].lon, navigation.points[0].lat, tribeca.projection).x);
+    expect(localized.points[0].districtId).toBe('soho');
+    expect(localized.points[localized.points.length - 1].districtId).toBe('tribeca');
+    const converted = convertCityPoint(localized.points[0], tribeca.projection, routing.projection);
+    expect(converted.x).toBeCloseTo(navigation.points[0].x, 1);
+    expect(converted.z).toBeCloseTo(navigation.points[0].z, 1);
+  });
+
+  it('validates a personal-vehicle district transition against the destination road network', () => {
+    const soho = JSON.parse(readFileSync(new URL('../public/data/city/soho.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const tribeca = JSON.parse(readFileSync(new URL('../public/data/city/tribeca.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const telemetry: CityVehicleTelemetry = {
+      vehicleId: 'vehicle-1', districtId: 'soho', driving: true, speedKmh: 20, gear: 'D',
+      x: -343.2, z: 531, heading: -0.13, parked: false, parkingAllowed: false, parkingLabel: '', collision: null,
+    };
+    const specs = VEHICLE_CATALOG_BY_KEY.electric;
+    const position = vehicleDistrictTransition(telemetry, soho, tribeca, specs);
+    expect(position).not.toBeNull();
+    expect(position).toMatchObject({ districtId: 'tribeca', parked: false });
+    const collisions = new VehicleCollisionManager(tribeca, new RoadNetworkManager(tribeca));
+    expect(collisions.validatePosition(createVehicleMotionState({ ...position!, parked: false }), specs)).toBeNull();
+    expect(vehicleDistrictTransition({ ...telemetry, z: 0 }, soho, tribeca, specs)).toBeNull();
+    expect(vehicleDistrictTransition({ ...telemetry, driving: false }, soho, tribeca, specs)).toBeNull();
   });
 
   it('loads real district derivatives with connected road references and named POIs', () => {
