@@ -3,16 +3,21 @@ import json
 import math
 import re
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / 'public' / 'data' / 'city'
 DEFAULT_ENDPOINT = 'https://overpass-api.de/api/interpreter'
+OSM_API_ENDPOINT = 'https://api.openstreetmap.org/api/0.6/map'
 DEFAULT_CACHE = Path('/tmp/art-gallery-tycoon-city-raw')
+GREENWICH_TILE_BOUNDS = [40.7280, -74.0110, 40.7410, -73.9900]
+GREENWICH_TILE_LAT = 0.004
+GREENWICH_TILE_LON = 0.008
 
 DISTRICTS = [
     {
@@ -20,6 +25,12 @@ DISTRICTS = [
         'name': 'Chelsea',
         'bounds': [40.7395, -74.0075, 40.7565, -73.9900],
         'center': [-74.0014, 40.7465],
+    },
+    {
+        'id': 'greenwich',
+        'name': 'Greenwich Village',
+        'bounds': [40.7295, -74.0110, 40.7395, -73.9900],
+        'center': [-74.0030, 40.7345],
     },
     {
         'id': 'soho',
@@ -150,8 +161,17 @@ def poi_kind(tags):
     return 'poi'
 
 
+def is_cultural_poi(tags, element_type):
+    tourism = tags.get('tourism')
+    amenity = tags.get('amenity')
+    shop = tags.get('shop')
+    tourism_values = {'museum', 'gallery', 'attraction', 'artwork'} if element_type == 'node' else {'museum', 'gallery', 'attraction'}
+    return tourism in tourism_values or amenity in {'arts_centre', 'theatre'} or shop in {'art', 'gallery'}
+
+
 def convert(source, district, generated_at):
     elements = source.get('elements', [])
+    source_metadata = source.get('sourceMetadata')
     nodes = {
         int(element['id']): {'lon': float(element['lon']), 'lat': float(element['lat'])}
         for element in elements
@@ -184,7 +204,7 @@ def convert(source, district, generated_at):
             continue
         tags = element.get('tags', {})
         name = tags.get('name', tags.get('name:en', ''))
-        if not name or not any(key in tags for key in ('tourism', 'amenity', 'shop')):
+        if not name or not is_cultural_poi(tags, 'node'):
             continue
         identifier = int(element['id'])
         lon = float(element['lon'])
@@ -264,7 +284,7 @@ def convert(source, district, generated_at):
         name = tags.get('name', tags.get('name:en', ''))
         if not inside(bounds, lon, lat, margin=0.0015):
             continue
-        if name and any(key in tags for key in ('tourism', 'amenity', 'shop')):
+        if name and is_cultural_poi(tags, 'way'):
             x, z = project(lon, lat)
             pois.append({
                 'id': f'way/{identifier}',
@@ -304,13 +324,15 @@ def convert(source, district, generated_at):
             'metersPerDegreeLat': meters_lat,
         },
         'source': {
-            'name': 'OpenStreetMap',
-            'copyright': '© OpenStreetMap contributors',
-            'license': 'ODbL 1.0',
-            'service': 'Overpass API',
-            'osmTimestamp': source.get('osm3s', {}).get('timestamp_osm_base'),
+            **(source_metadata or {
+                'name': 'OpenStreetMap',
+                'copyright': '© OpenStreetMap contributors',
+                'license': 'ODbL 1.0',
+                'service': 'Overpass API',
+                'osmTimestamp': source.get('osm3s', {}).get('timestamp_osm_base'),
+                'query': query_for(bounds),
+            }),
             'generatedAt': generated_at,
-            'query': query_for(bounds),
         },
         'counts': {
             'nodes': len(output_nodes),
@@ -327,7 +349,137 @@ def convert(source, district, generated_at):
     }
 
 
+def greenwich_tiles():
+    south, west, north, east = GREENWICH_TILE_BOUNDS
+    tiles = []
+    latitude = south
+    while latitude < north - 1e-9:
+        longitude = west
+        tile_north = min(north, latitude + GREENWICH_TILE_LAT)
+        while longitude < east - 1e-9:
+            tile_east = min(east, longitude + GREENWICH_TILE_LON)
+            tiles.append([round(latitude, 7), round(longitude, 7), round(tile_north, 7), round(tile_east, 7)])
+            longitude = tile_east
+        latitude = tile_north
+    return tiles
+
+
+def tile_path(cache, bounds):
+    south, west, north, east = bounds
+    name = f'greenwich-{south:.7f}-{west:.7f}-{north:.7f}-{east:.7f}.osm'
+    return cache / 'greenwich-tiles' / name
+
+
+def download_osm_tile(bounds, cache):
+    target = tile_path(cache, bounds)
+    if target.exists():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    south, west, north, east = bounds
+    query = urlencode({'bbox': f'{west},{south},{east},{north}'})
+    request = Request(
+        f'{OSM_API_ENDPOINT}?{query}',
+        headers={'User-Agent': 'ArtGalleryTycoon/0.2 city-phase7-build'},
+        method='GET',
+    )
+    for attempt, delay in enumerate((0, 5, 15, 30)):
+        if delay:
+            print(f'Retry OSM tile {bounds} in {delay}s…', flush=True)
+            time.sleep(delay)
+        try:
+            with urlopen(request, timeout=120) as response:
+                payload = response.read()
+            try:
+                root = ET.fromstring(payload)
+            except ET.ParseError as error:
+                raise RuntimeError(f'OSM API returned invalid XML for {bounds}: {error}') from error
+            if root.tag != 'osm':
+                raise RuntimeError(f'OSM API returned an unexpected XML root for {bounds}')
+            target.write_bytes(payload)
+            print(f'Cached OSM tile {bounds}: {len(payload)} bytes', flush=True)
+            return target
+        except (HTTPError, URLError, TimeoutError) as error:
+            if attempt == 3:
+                raise RuntimeError(f'OSM API failed for {bounds}: {error}') from error
+            print(f'OSM API temporary failure for {bounds}: {error}', flush=True)
+    raise RuntimeError('OSM tile retry loop exhausted')
+
+
+def parse_osm_tile(path):
+    root = ET.parse(path).getroot()
+    elements = []
+    timestamps = []
+    for element in root:
+        if element.tag not in ('node', 'way') or element.attrib.get('visible') == 'false':
+            continue
+        identifier = int(element.attrib['id'])
+        timestamp = element.attrib.get('timestamp')
+        if timestamp:
+            timestamps.append(timestamp)
+        tags = {
+            tag.attrib['k']: tag.attrib.get('v', '')
+            for tag in element
+            if tag.tag == 'tag' and 'k' in tag.attrib
+        }
+        if element.tag == 'node':
+            elements.append({
+                'type': 'node',
+                'id': identifier,
+                'lon': float(element.attrib['lon']),
+                'lat': float(element.attrib['lat']),
+                'tags': tags,
+            })
+        else:
+            elements.append({
+                'type': 'way',
+                'id': identifier,
+                'nodes': [int(nd.attrib['ref']) for nd in element if nd.tag == 'nd'],
+                'tags': tags,
+            })
+    return elements, timestamps
+
+
+def merge_osm_tiles(paths):
+    merged = {}
+    timestamps = []
+    for path in paths:
+        elements, tile_timestamps = parse_osm_tile(path)
+        timestamps.extend(tile_timestamps)
+        for element in elements:
+            key = (element['type'], element['id'])
+            current = merged.get(key)
+            if current is None or (element['type'] == 'way' and len(element['nodes']) > len(current['nodes'])):
+                merged[key] = element
+    return list(merged.values()), max(timestamps) if timestamps else None
+
+
+def fetch_osm_api_tiles(district, cache):
+    cache.mkdir(parents=True, exist_ok=True)
+    merged_target = cache / f'{district["id"]}.json'
+    if merged_target.exists():
+        print(f'Using cached {district["name"]} OSM derivative source', flush=True)
+        return json.loads(merged_target.read_text())
+    paths = [download_osm_tile(bounds, cache) for bounds in greenwich_tiles()]
+    elements, timestamp = merge_osm_tiles(paths)
+    tile_description = '; '.join(','.join(str(value) for value in bounds) for bounds in greenwich_tiles())
+    source = {
+        'elements': elements,
+        'sourceMetadata': {
+            'name': 'OpenStreetMap',
+            'copyright': '© OpenStreetMap contributors',
+            'license': 'ODbL 1.0',
+            'service': 'OpenStreetMap API 0.6 map extracts, cached local tiles',
+            'osmTimestamp': timestamp,
+            'query': f'Limited build-time OSM API map bbox extracts (south,west,north,east): {tile_description}',
+        },
+    }
+    merged_target.write_text(json.dumps(source, separators=(',', ':'), ensure_ascii=False))
+    return source
+
+
 def fetch(district, endpoint, cache):
+    if district['id'] == 'greenwich':
+        return fetch_osm_api_tiles(district, cache)
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / f'{district["id"]}.json'
     query = query_for(district['bounds'])

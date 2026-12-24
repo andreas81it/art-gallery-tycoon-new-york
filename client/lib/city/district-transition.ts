@@ -1,11 +1,10 @@
 import {
   CITY_DISTRICT_PROJECTIONS,
-  CITY_ROUTING_BOUNDARY_LAT,
   CITY_ROUTING_DISTRICT_IDS,
+  cityDistrictTransitionForLatitude,
   projectCityPoint,
   unprojectCityPoint,
   type CityDistrictData,
-  type CityDistrictId,
 } from '../../../shared/city';
 import type { CityVehiclePosition, CityVehicleTelemetry, VehicleCatalogItem } from '../../../shared/vehicle';
 import { RoadNetworkManager } from './road-network';
@@ -33,11 +32,7 @@ export function vehicleDistrictTransition(
     || !(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(destination.id)
     || current.id === destination.id) return null;
   const geographic = unprojectCityPoint(telemetry, current.projection);
-  const nextDistrict: CityDistrictId | null = current.id === 'soho' && geographic.lat <= CITY_ROUTING_BOUNDARY_LAT
-    ? 'tribeca'
-    : current.id === 'tribeca' && geographic.lat >= CITY_ROUTING_BOUNDARY_LAT
-      ? 'soho'
-      : null;
+  const nextDistrict = cityDistrictTransitionForLatitude(current.id, geographic.lat);
   if (nextDistrict !== destination.id) return null;
   const converted = projectCityPoint(geographic.lon, geographic.lat, CITY_DISTRICT_PROJECTIONS[destination.id]);
   const collisions = collisionsFor(destination);

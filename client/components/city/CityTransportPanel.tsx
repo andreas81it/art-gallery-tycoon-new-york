@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Ban, Car, Check, Clock, DoorOpen, MapPin, Navigation, Route, SkipForward, UserRound } from 'lucide-react';
-import type { CityDestination, CityPoint } from '../../../shared/city';
+import { CITY_DISTRICT_NAMES, type CityDestination, type CityPoint } from '../../../shared/city';
 import {
   quoteTransport,
   TRANSPORT_MODE_LABELS,
@@ -51,6 +51,10 @@ export function CityTransportPanel({ navigation, origin, destination, position, 
     if (interdistrict && mode === 'automatic') setMode('taxi');
   }, [interdistrict, mode]);
   const active = activeTrip && (activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') ? activeTrip : null;
+  const routeOrigin = activeTrip?.origin ?? origin;
+  const routeDestination = activeTrip?.destination ?? destination;
+  const interdistrictKey = `${routeOrigin?.districtId ?? 'unknown'}-${routeDestination.districtId}`;
+  const interdistrictLabel = routeOrigin ? `${CITY_DISTRICT_NAMES[routeOrigin.districtId]}–${CITY_DISTRICT_NAMES[routeDestination.districtId]}` : 'Percorso interquartiere';
   const quote = useMemo(() => navigation ? quoteTransport(mode, navigation.distance, navigation.durationSeconds) : null, [mode, navigation]);
   const progress = useMemo(() => navigation && position ? navigationProgress(navigation, position, running ? telemetry.progress * navigation.distance : undefined) : null, [navigation, position, running, telemetry.progress]);
 
@@ -63,9 +67,9 @@ export function CityTransportPanel({ navigation, origin, destination, position, 
         : activeTrip.durationSeconds * (1 - currentProgress) / TRANSPORT_TIME_SCALE;
     return (
       <div className="city-transport-panel" data-trip-id={activeTrip.id} data-trip-status={activeTrip.status}>
-        <header className="city-panel-header"><div><span className="eyebrow">CITY TRANSPORT · FASI 3–6</span><h4>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</h4></div><Route size={19} /></header>
+        <header className="city-panel-header"><div><span className="eyebrow">CITY TRANSPORT · FASI 3–7</span><h4>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</h4></div><Route size={19} /></header>
         <div className="city-transport-destination"><MapPin size={15} /><div><strong>{activeTrip.destination.name}</strong><span>{activeTrip.destination.address || activeTrip.destination.kindLabel}</span></div></div>
-        {interdistrict && <div className="city-interdistrict-note" data-interdistrict="soho-tribeca"><Route size={14} /><span>Percorso interquartiere SoHo–Tribeca · taxi o autista; il trasferimento automatico resta locale.</span></div>}
+        {interdistrict && <div className="city-interdistrict-note" data-interdistrict={interdistrictKey}><Route size={14} /><span>Percorso {interdistrictLabel} · taxi o autista; il trasferimento automatico resta locale.</span></div>}
         <div className={cx('city-transport-status', `status-${activeTrip.status}`)}><strong>{TRANSPORT_STATUS_LABELS[activeTrip.status]}</strong><span>{activeTrip.status === 'waiting' ? 'Il veicolo sta raggiungendo il punto di partenza.' : activeTrip.status === 'in_progress' ? 'Puoi cambiare telecamera o consultare il percorso.' : activeTrip.status === 'completed' ? 'Arrivo registrato nel salvataggio e nell’agenda.' : 'Il viaggio è stato annullato.'}</span></div>
         {activeTrip.status === 'in_progress' && progress?.instruction && <div className="city-next-turn" data-instruction={progress.instruction.kind}><Navigation size={17} /><div><span>Prossima indicazione · tra {distanceLabel(progress.distanceToInstruction)}</span><strong>{progress.instruction.text}</strong></div></div>}
         {(activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') && <>
@@ -88,9 +92,9 @@ export function CityTransportPanel({ navigation, origin, destination, position, 
 
   return (
     <div className="city-transport-panel">
-      <header className="city-panel-header"><div><span className="eyebrow">NAVIGATORE · FASE 6</span><h4>Pianifica lo spostamento</h4></div><Navigation size={19} /></header>
+      <header className="city-panel-header"><div><span className="eyebrow">NAVIGATORE · FASE 7</span><h4>Pianifica lo spostamento</h4></div><Navigation size={19} /></header>
       <div className="city-route-endpoints"><div><span>Partenza</span><strong>{origin?.name ?? 'Posizione non disponibile'}</strong></div><i /><div><span>Destinazione</span><strong>{destination.name}</strong></div></div>
-      {interdistrict && <div className="city-interdistrict-note" data-interdistrict="soho-tribeca"><Route size={14} /><span>Percorso interquartiere SoHo–Tribeca · taxi o autista; il trasferimento automatico resta locale.</span></div>}
+      {interdistrict && <div className="city-interdistrict-note" data-interdistrict={interdistrictKey}><Route size={14} /><span>Percorso {interdistrictLabel} · taxi o autista; il trasferimento automatico resta locale.</span></div>}
       {error && <div className="city-route-error">{error}</div>}
       {navigation ? <>
         <div className="city-route-summary"><div><Route size={16} /><strong>{distanceLabel(navigation.distance)}</strong><span>percorso stradale</span></div><div><Clock size={16} /><strong>{durationLabel(navigation.durationSeconds)}</strong><span>stima A*</span></div></div>

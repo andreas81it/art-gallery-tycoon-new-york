@@ -1,8 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
-import { CITY_DISTRICT_PROJECTIONS, projectCityPoint, type CityDestination } from '../shared/city';
+import { CITY_DISTRICT_PROJECTIONS, projectCityPoint, type CityDestination, type CityDistrictData, type CityRoutingData } from '../shared/city';
+import { RoadNetworkManager } from '../client/lib/city/road-network';
+import { RoutePlanner } from '../client/lib/city/route-planner';
+import { buildNavigation } from '../client/lib/city/navigation';
 import { quoteTransport, type CityTransportRoutePoint, type CityTransportTrip } from '../shared/transport';
 import type { Appointment, DashboardData, SaveSummary } from '../shared/types';
 import type { CityGarage } from '../shared/vehicle';
@@ -273,16 +277,68 @@ describe('city navigation and transport API', () => {
 
     const automatic = await request(`/api/saves/${save.id}/transport/trips`, 'POST', crossTripInput('automatic'));
     expect(automatic.status).toBe(409);
-    const chelsea = crossTripInput('taxi');
-    chelsea.origin.districtId = 'chelsea';
-    chelsea.route[0].districtId = 'chelsea';
-    expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', chelsea)).status).toBe(400);
+    const unsupportedOrigin = crossTripInput('taxi');
+    unsupportedOrigin.origin.districtId = 'brooklyn' as CityDestination['districtId'];
+    unsupportedOrigin.route[0].districtId = 'brooklyn' as CityDestination['districtId'];
+    expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', unsupportedOrigin)).status).toBe(400);
     const missingDistrict = crossTripInput('taxi');
     delete missingDistrict.route[1].districtId;
     expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', missingDistrict)).status).toBe(400);
     const unsupportedIntermediate = crossTripInput('taxi');
-    unsupportedIntermediate.route[1].districtId = 'chelsea';
+    unsupportedIntermediate.route[1].districtId = 'brooklyn' as CityDestination['districtId'];
     expect((await request(`/api/saves/${save.id}/transport/trips`, 'POST', unsupportedIntermediate)).status).toBe(400);
+  });
+
+  it('accepts a real Chelsea–Greenwich–SoHo route and persists intermediate progress', async () => {
+    const save = await newSave('transport-greenwich-corridor');
+    const routing = JSON.parse(readFileSync(new URL('../public/data/city/routing.json', import.meta.url), 'utf8')) as CityRoutingData;
+    const chelsea = JSON.parse(readFileSync(new URL('../public/data/city/chelsea.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const soho = JSON.parse(readFileSync(new URL('../public/data/city/soho.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const network = new RoadNetworkManager(routing);
+    const planner = new RoutePlanner(network);
+    const start = projectCityPoint(chelsea.center[0], chelsea.center[1], routing.projection);
+    const end = projectCityPoint(soho.center[0], soho.center[1], routing.projection);
+    const route = planner.findRouteBetweenPoints(start, end)!;
+    expect(route).toBeTruthy();
+    const navigation = buildNavigation(route, network, (nodeId) => routing.nodeDistricts[String(nodeId)]);
+    const first = navigation.points[0]!;
+    const last = navigation.points[navigation.points.length - 1]!;
+    first.districtId = 'chelsea';
+    last.districtId = 'soho';
+    const destinationFor = (data: CityDistrictData, id: string): CityDestination => {
+      const point = projectCityPoint(data.center[0], data.center[1], data.projection);
+      return {
+        id, districtId: data.id, name: `${data.name} test`, kind: 'gallery', kindLabel: 'Galleria d’arte',
+        lon: data.center[0], lat: data.center[1], x: point.x, z: point.z,
+        address: data.name, description: 'Destinazione di prova sul grafo OSM reale.', simulated: true,
+      };
+    };
+    const positionFor = (point: typeof first, districtId: CityDestination['districtId']) => ({
+      districtId,
+      ...projectCityPoint(point.lon, point.lat, CITY_DISTRICT_PROJECTIONS[districtId]),
+      heading: 0,
+    });
+    const created = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips`, 'POST', {
+      mode: 'taxi', origin: destinationFor(chelsea, 'origin-chelsea'), destination: destinationFor(soho, 'destination-soho'),
+      route: navigation.points, appointmentId: null,
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.trip.districtIds).toEqual(['chelsea', 'greenwich', 'soho']);
+    const tripId = created.data.trip.id;
+    expect((await request(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'start', position: positionFor(first, 'chelsea'),
+    })).status).toBe(200);
+    const intermediate = navigation.points.find((point) => point.districtId === 'greenwich')!;
+    const progress = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'progress', position: positionFor(intermediate, 'greenwich'), progress: intermediate.distance / navigation.distance,
+    });
+    expect(progress.status).toBe(200);
+    expect(progress.data.trip.position?.districtId).toBe('greenwich');
+    const completed = await request<{ trip: CityTransportTrip }>(`/api/saves/${save.id}/transport/trips/${tripId}`, 'PATCH', {
+      action: 'complete', position: positionFor(last, 'soho'),
+    });
+    expect(completed.status).toBe(200);
+    expect(completed.data.trip.position?.districtId).toBe('soho');
   });
 
   it('supports chauffeur progress and arrival across SoHo and Tribeca', async () => {

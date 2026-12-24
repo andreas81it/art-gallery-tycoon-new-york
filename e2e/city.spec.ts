@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('phase 1 city is explorable offline in Chelsea, SoHo and Tribeca', async ({ page }) => {
+test('city is explorable offline in Chelsea, Greenwich Village, SoHo and Tribeca', async ({ page }) => {
   test.setTimeout(240000);
   const errors: string[] = [];
   const externalRequests: string[] = [];
@@ -39,12 +39,12 @@ test('phase 1 city is explorable offline in Chelsea, SoHo and Tribeca', async ({
   await page.getByRole('tab', { name: /Città 3D/ }).click();
   expect((await overviewResponse).status()).toBe(200);
   await expect(page.locator('.city-strategic-map-canvas')).toBeVisible({ timeout: 30000 });
-  await expect(page.locator('.city-district-marker')).toHaveCount(3);
+  await expect(page.locator('.city-district-marker')).toHaveCount(4);
   await expect(page.locator('.city-map-attribution')).toContainText('OpenStreetMap');
   await page.screenshot({ path: 'test-results/city-overview.png', fullPage: false });
 
-  for (const district of ['Chelsea', 'SoHo', 'Tribeca']) {
-    const districtAsset = await page.request.get(`/data/city/${district.toLowerCase()}.json`);
+  for (const [district, id] of [['Chelsea', 'chelsea'], ['Greenwich Village', 'greenwich'], ['SoHo', 'soho'], ['Tribeca', 'tribeca']] as const) {
+    const districtAsset = await page.request.get(`/data/city/${id}.json`);
     expect(districtAsset.status()).toBe(200);
     await page.locator('.city-district-tabs button').filter({ hasText: district }).click();
     await expect(page.locator('.city-district-detail h2')).toHaveText(district, { timeout: 30000 });
@@ -63,7 +63,7 @@ test('phase 1 city is explorable offline in Chelsea, SoHo and Tribeca', async ({
     await expect(page.locator('.city-camera-controls button').filter({ hasText: 'Libera' })).toHaveClass(/active/);
     await page.getByRole('button', { name: 'Ingrandisci', exact: true }).click();
     await page.getByRole('button', { name: 'Riduci', exact: true }).click();
-    await page.screenshot({ path: `test-results/city-${district.toLowerCase()}.png`, fullPage: false });
+    await page.screenshot({ path: `test-results/city-${id}.png`, fullPage: false });
     await page.locator('.city-view-tabs').getByRole('tab', { name: 'Mappa generale' }).click();
     await expect(page.locator('.city-strategic-map-canvas')).toBeVisible({ timeout: 30000 });
   }

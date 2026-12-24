@@ -68,7 +68,7 @@ export function CityStrategicMap({ index, districtId, destinations, selectedDest
         onDistrictSelect(district.id);
         map.flyTo({ center: district.center, zoom: 13, duration: 650 });
       });
-      const offset: [number, number] = district.id === 'soho' ? [-42, 18] : district.id === 'tribeca' ? [42, 24] : [0, 0];
+      const offset: [number, number] = district.id === 'soho' ? [-42, 18] : district.id === 'tribeca' ? [42, 24] : district.id === 'greenwich' ? [-38, -20] : [0, 0];
       const marker = new Marker({ element: button, anchor: 'center', offset }).setLngLat(district.center).addTo(map);
       districtMarkers.current.set(district.id, marker);
     });
@@ -139,7 +139,7 @@ export function CityStrategicMap({ index, districtId, destinations, selectedDest
 
   return (
     <div className="city-strategic-map">
-      <div ref={container} className="city-strategic-map-canvas" aria-label="Mappa strategica offline di Chelsea, SoHo e Tribeca" />
+      <div ref={container} className="city-strategic-map-canvas" aria-label="Mappa strategica offline di Chelsea, Greenwich Village, SoHo e Tribeca" />
       <div className="city-map-attribution">© OpenStreetMap contributors · ODbL 1.0 · overview locale</div>
       {error && <div className="city-map-error">{error}</div>}
     </div>

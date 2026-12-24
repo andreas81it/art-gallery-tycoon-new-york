@@ -1,6 +1,5 @@
 import {
   CITY_DESTINATION_LABELS,
-  CITY_DISTRICT_IDS,
   cityDistrictContains,
   projectCityPoint,
   type CityDestination,
@@ -46,8 +45,10 @@ function poiExperience(kind: CityDestinationKind): CityDestinationExperience | u
   return undefined;
 }
 
+const PROFESSIONAL_DISTRICT_IDS = ['chelsea', 'soho', 'tribeca'] as const;
+
 function districtForKey(key: string): CityDistrictId {
-  return CITY_DISTRICT_IDS[hashString(key) % CITY_DISTRICT_IDS.length];
+  return PROFESSIONAL_DISTRICT_IDS[hashString(key) % PROFESSIONAL_DISTRICT_IDS.length];
 }
 
 function simulatedPoint(data: CityDistrictData, key: string): Pick<CityDestination, 'lon' | 'lat' | 'x' | 'z' | 'address'> {

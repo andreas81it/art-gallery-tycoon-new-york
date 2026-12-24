@@ -185,11 +185,11 @@ export function parseTransportRoute(value: unknown): CityTransportRoutePoint[] {
 function validateTransportDistricts(origin: CityDestination, destination: CityDestination, route: CityTransportRoutePoint[]): CityDistrictId[] {
   const crossDistrict = origin.districtId !== destination.districtId;
   if (crossDistrict && (!(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(origin.districtId) || !(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(destination.districtId))) {
-    throw new TransportError(400, 'Il routing interquartiere è disponibile soltanto tra SoHo e Tribeca');
+    throw new TransportError(400, 'Il routing interquartiere è disponibile soltanto tra Chelsea, Greenwich Village, SoHo e Tribeca');
   }
   if (crossDistrict && route.some((point) => !point.districtId)) throw new TransportError(400, 'Ogni punto del percorso interquartiere deve indicare il proprio quartiere');
   if (crossDistrict && route.some((point) => !point.districtId || !(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(point.districtId))) {
-    throw new TransportError(400, 'Il routing interquartiere è disponibile soltanto tra SoHo e Tribeca');
+    throw new TransportError(400, 'Il routing interquartiere è disponibile soltanto tra Chelsea, Greenwich Village, SoHo e Tribeca');
   }
   const firstDistrict = route[0].districtId ?? origin.districtId;
   const lastDistrict = route[route.length - 1].districtId ?? destination.districtId;

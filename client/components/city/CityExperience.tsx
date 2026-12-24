@@ -8,8 +8,8 @@ import {
   CITY_CAMERA_LABELS,
   CITY_DISTRICT_NAMES,
   CITY_DISTRICT_PROJECTIONS,
-  CITY_ROUTING_BOUNDARY_LAT,
   CITY_ROUTING_DISTRICT_IDS,
+  cityDistrictTransitionForLatitude,
   convertCityPoint,
   unprojectCityPoint,
   type CityCameraMode,
@@ -423,7 +423,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   [planningNavigation, data]);
   const routeError = inspectorDestination && !activeTrip && !navigation
     ? crossDistrict && !routingDistrictsSupported
-      ? 'Il routing interquartiere è disponibile soltanto tra SoHo e Tribeca. Chelsea resterà esclusa finché non saranno disponibili dati OSM stradali collegati.'
+      ? 'Il routing interquartiere è disponibile soltanto tra Chelsea, Greenwich Village, SoHo e Tribeca.'
       : crossDistrict && !routingData && !routingError
         ? 'Caricamento del grafo stradale interquartiere…'
         : crossDistrict && routingError
@@ -489,13 +489,8 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     const currentData = dataRef.current;
     const currentVehicle = activeVehicleRef.current;
     if (!next.driving || !next.districtId || next.districtId !== currentData?.id || districtTransitionRef.current || transportRunningRef.current) return;
-    if (currentData.id !== 'soho' && currentData.id !== 'tribeca') return;
     const geographic = unprojectCityPoint(next, currentData.projection);
-    const nextDistrict: CityDistrictId | null = currentData.id === 'soho' && geographic.lat <= CITY_ROUTING_BOUNDARY_LAT
-      ? 'tribeca'
-      : currentData.id === 'tribeca' && geographic.lat >= CITY_ROUTING_BOUNDARY_LAT
-        ? 'soho'
-        : null;
+    const nextDistrict = cityDistrictTransitionForLatitude(currentData.id, geographic.lat);
     const destinationData = nextDistrict ? catalogDataRef.current[nextDistrict] : null;
     if (!nextDistrict || !destinationData || !currentVehicle) return;
     const position = vehicleDistrictTransition(next, currentData, destinationData, VEHICLE_CATALOG_BY_KEY[currentVehicle.catalogKey]);
@@ -946,7 +941,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   return (
     <div className="city-experience">
-      <div className="info-banner"><Info size={17} /><p><strong>Fase 6 · routing interquartiere SoHo–Tribeca.</strong> Il navigatore A* usa i dati OSM locali collegati; taxi e autista attraversano il confine con progresso salvato. Chelsea resta esclusa dal routing interquartiere finché manca un corridoio stradale OSM verificato.</p></div>
+      <div className="info-banner"><Info size={17} /><p><strong>Fase 7 · Greenwich Village e collegamento Chelsea–SoHo.</strong> Il navigatore A* usa i dati OSM locali collegati attraverso Chelsea, Greenwich Village, SoHo e Tribeca; taxi, autista e guida personale attraversano i confini con progresso salvato.</p></div>
       <div className="city-toolbar panel">
         <div className="city-view-tabs" role="tablist" aria-label="Vista della città">
           <button role="tab" aria-selected={view === 'map' && !garageOpen} className={cx(view === 'map' && !garageOpen && 'active')} onClick={() => { setGarageOpen(false); setView('map'); }}><MapIcon size={15} /> Mappa generale</button>
@@ -967,11 +962,11 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
           </section>
           <aside className="city-map-sidebar">
             <section className="panel city-district-detail">
-              <span className="eyebrow">NEW YORK · FASE 6</span>
+              <span className="eyebrow">NEW YORK · FASE 7</span>
               <h2>{districtSummary?.name ?? 'Scegli un quartiere'}</h2>
               <p className="city-map-clock"><Clock size={14} /> Orario cittadino · {cityTime}</p>
               {activeTrip && (activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') && <div className="city-map-active-trip" data-trip-id={activeTrip.id}><Navigation size={16} /><div><strong>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</strong><span>{activeTrip.destination.name} · {Math.round(activeTrip.progress * 100)}%</span></div><button className="button button-primary button-small" onClick={resumeTransport}>Riprendi</button></div>}
-              <p>{districtSummary ? 'Esplora la geografia reale, guida la tua automobile e raggiunge le destinazioni culturali sulla rete stradale locale.' : 'Seleziona Chelsea, SoHo o Tribeca dalla mappa o dai tab per caricare il relativo dataset locale.'}</p>
+              <p>{districtSummary ? 'Esplora la geografia reale, guida la tua automobile e raggiunge le destinazioni culturali sulla rete stradale locale.' : 'Seleziona Chelsea, Greenwich Village, SoHo o Tribeca dalla mappa o dai tab per caricare il relativo dataset locale.'}</p>
               {districtSummary && <div className="city-district-numbers"><div><strong>{districtSummary.counts.buildings.toLocaleString('it-IT')}</strong><span>edifici</span></div><div><strong>{districtSummary.counts.roads.toLocaleString('it-IT')}</strong><span>strade</span></div><div><strong>{districtSummary.counts.pois.toLocaleString('it-IT')}</strong><span>POI OSM</span></div></div>}
               <button className="button button-primary button-full" disabled={!data || loadingDistrict} onClick={() => setView('explore')}><Expand size={15} /> Esplora il quartiere in 3D</button>
               <button className="button button-outline button-full city-map-garage-button" disabled={transportRunning || loadingDistrict} onClick={openGarage}><Warehouse size={15} /> Apri il garage</button>

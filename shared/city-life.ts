@@ -175,7 +175,7 @@ export function cityTrafficDensity(
   const weekend = weekday === 0 || weekday === 6;
   const morningRush = Math.exp(-((hour - 8.25) ** 2) / 1.7);
   const eveningRush = Math.exp(-((hour - 17.75) ** 2) / 2.4);
-  const districtFactor = context.districtId === 'chelsea' ? 1 : context.districtId === 'soho' ? 0.9 : 0.76;
+  const districtFactor = context.districtId === 'chelsea' ? 1 : context.districtId === 'greenwich' ? 0.95 : context.districtId === 'soho' ? 0.9 : 0.76;
   const weekendFactor = weekend ? 0.72 : 1;
   const weatherFactor = weather === 'heavy-rain' ? 1.13 : weather === 'rain' || weather === 'snow' ? 1.07 : weather === 'fog' ? 1.03 : 1;
   const eventBoost = Math.max(0, Math.min(0.28, context.eventBoost ?? 0));

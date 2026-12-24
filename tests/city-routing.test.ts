@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { convertCityPoint, projectCityPoint, type CityDistrictData, type CityRoad, type CityRoutingData } from '../shared/city';
+import { cityDistrictTransitionForLatitude, convertCityPoint, projectCityPoint, type CityDistrictData, type CityRoad, type CityRoutingData } from '../shared/city';
 import { RoadNetworkManager } from '../client/lib/city/road-network';
 import { RoutePlanner } from '../client/lib/city/route-planner';
 import { buildNavigation, interpolationForDistance, navigationForDistrict, navigationFromPoints, navigationProgress } from '../client/lib/city/navigation';
@@ -125,13 +125,18 @@ describe('city road network and A* routing', () => {
     expect(network.degree(route!.endNode.id)).toBeGreaterThan(0);
   });
 
-  it('routes continuously between SoHo and Tribeca with district-aware, reprojectable points', () => {
+  it('preserves the real SoHo–Tribeca route inside the unified four-district graph', () => {
     const routing = JSON.parse(readFileSync(new URL('../public/data/city/routing.json', import.meta.url), 'utf8')) as CityRoutingData;
     const soho = JSON.parse(readFileSync(new URL('../public/data/city/soho.json', import.meta.url), 'utf8')) as CityDistrictData;
     const tribeca = JSON.parse(readFileSync(new URL('../public/data/city/tribeca.json', import.meta.url), 'utf8')) as CityDistrictData;
-    expect(routing.districtIds).toEqual(['soho', 'tribeca']);
+    expect(routing.districtIds).toEqual(['chelsea', 'greenwich', 'soho', 'tribeca']);
     expect(routing.counts.sharedNodes).toBeGreaterThan(0);
     expect(routing.counts.sharedRoads).toBeGreaterThan(0);
+    expect(routing.counts.sharedRoadPairs).toMatchObject({
+      'chelsea:greenwich': 56,
+      'greenwich:soho': 70,
+      'soho:tribeca': 23,
+    });
     const network = new RoadNetworkManager(routing);
     const planner = new RoutePlanner(network);
     const start = projectCityPoint(soho.center[0], soho.center[1], routing.projection);
@@ -139,6 +144,8 @@ describe('city road network and A* routing', () => {
     const route = planner.findRouteBetweenPoints(start, end);
     expect(route).not.toBeNull();
     expect(route!.distance).toBeGreaterThan(500);
+    expect(route!.distance).toBeCloseTo(1088.3634109096015, 6);
+    expect(route!.durationSeconds).toBeCloseTo(181.6893959726183, 6);
     const reverse = planner.findRouteBetweenPoints(end, start);
     expect(reverse).not.toBeNull();
     expect(reverse!.distance).toBeGreaterThan(500);
@@ -158,6 +165,39 @@ describe('city road network and A* routing', () => {
     expect(converted.z).toBeCloseTo(navigation.points[0].z, 1);
   });
 
+  it('routes Chelsea through Greenwich Village to SoHo and back on shared OSM ways', () => {
+    const routing = JSON.parse(readFileSync(new URL('../public/data/city/routing.json', import.meta.url), 'utf8')) as CityRoutingData;
+    const chelsea = JSON.parse(readFileSync(new URL('../public/data/city/chelsea.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const soho = JSON.parse(readFileSync(new URL('../public/data/city/soho.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const network = new RoadNetworkManager(routing);
+    const planner = new RoutePlanner(network);
+    const start = projectCityPoint(chelsea.center[0], chelsea.center[1], routing.projection);
+    const end = projectCityPoint(soho.center[0], soho.center[1], routing.projection);
+    for (const [origin, destination, expected] of [
+      [start, end, ['chelsea', 'greenwich', 'soho']],
+      [end, start, ['soho', 'greenwich', 'chelsea']],
+    ] as const) {
+      const route = planner.findRouteBetweenPoints(origin, destination);
+      expect(route).not.toBeNull();
+      expect(route!.distance).toBeGreaterThan(2000);
+      expect(route!.nodes.every((nodeId) => Number.isInteger(nodeId))).toBe(true);
+      const navigation = buildNavigation(route!, network, (nodeId) => routing.nodeDistricts[String(nodeId)]);
+      expect([...new Set(navigation.points.map((point) => point.districtId))]).toEqual(expected);
+      expect(navigation.points.every((point) => Boolean(point.districtId) && Number.isInteger(point.nodeId))).toBe(true);
+      expect(() => parseTransportRoute(navigation.points)).not.toThrow();
+    }
+  });
+
+  it('uses each real district boundary in both directions', () => {
+    expect(cityDistrictTransitionForLatitude('chelsea', 40.7395)).toBe('greenwich');
+    expect(cityDistrictTransitionForLatitude('greenwich', 40.7395)).toBe('chelsea');
+    expect(cityDistrictTransitionForLatitude('greenwich', 40.7295)).toBe('soho');
+    expect(cityDistrictTransitionForLatitude('soho', 40.7295)).toBe('greenwich');
+    expect(cityDistrictTransitionForLatitude('soho', 40.7185)).toBe('tribeca');
+    expect(cityDistrictTransitionForLatitude('tribeca', 40.7185)).toBe('soho');
+    expect(cityDistrictTransitionForLatitude('chelsea', 40.75)).toBeNull();
+  });
+
   it('validates a personal-vehicle district transition against the destination road network', () => {
     const soho = JSON.parse(readFileSync(new URL('../public/data/city/soho.json', import.meta.url), 'utf8')) as CityDistrictData;
     const tribeca = JSON.parse(readFileSync(new URL('../public/data/city/tribeca.json', import.meta.url), 'utf8')) as CityDistrictData;
@@ -175,8 +215,25 @@ describe('city road network and A* routing', () => {
     expect(vehicleDistrictTransition({ ...telemetry, driving: false }, soho, tribeca, specs)).toBeNull();
   });
 
+  it('validates a personal-vehicle Chelsea–Greenwich transition on a shared OSM node', () => {
+    const chelsea = JSON.parse(readFileSync(new URL('../public/data/city/chelsea.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const greenwich = JSON.parse(readFileSync(new URL('../public/data/city/greenwich.json', import.meta.url), 'utf8')) as CityDistrictData;
+    const node = chelsea.nodes.find((item) => item[0] === 42432214)!;
+    const point = projectCityPoint(node[3], node[4], chelsea.projection);
+    const telemetry: CityVehicleTelemetry = {
+      vehicleId: 'vehicle-1', districtId: 'chelsea', driving: true, speedKmh: 20, gear: 'D',
+      x: point.x, z: point.z, heading: 0, parked: false, parkingAllowed: false, parkingLabel: '', collision: null,
+    };
+    const specs = VEHICLE_CATALOG_BY_KEY.electric;
+    const position = vehicleDistrictTransition(telemetry, chelsea, greenwich, specs);
+    expect(position).not.toBeNull();
+    expect(position).toMatchObject({ districtId: 'greenwich', parked: false });
+    const collisions = new VehicleCollisionManager(greenwich, new RoadNetworkManager(greenwich));
+    expect(collisions.validatePosition(createVehicleMotionState({ ...position!, parked: false }), specs)).toBeNull();
+  });
+
   it('loads real district derivatives with connected road references and named POIs', () => {
-    for (const id of ['chelsea', 'soho', 'tribeca'] as const) {
+    for (const id of ['chelsea', 'greenwich', 'soho', 'tribeca'] as const) {
       const data = JSON.parse(readFileSync(new URL(`../public/data/city/${id}.json`, import.meta.url), 'utf8')) as CityDistrictData;
       const network = new RoadNetworkManager(data);
       expect(data.id).toBe(id);

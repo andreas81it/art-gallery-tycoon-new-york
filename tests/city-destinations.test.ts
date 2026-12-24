@@ -31,7 +31,7 @@ describe('city destinations and offline map assets', () => {
   });
 
   it('links professional destinations to real save entities and deterministic procedural locations', () => {
-    const districts = (['chelsea', 'soho', 'tribeca'] as const).map((id) => readJson<CityDistrictData>(`../public/data/city/${id}.json`));
+    const districts = (['chelsea', 'greenwich', 'soho', 'tribeca'] as const).map((id) => readJson<CityDistrictData>(`../public/data/city/${id}.json`));
     const data = districts.find((item) => item.id === 'soho')!;
     const property = {
       id: 'property-test', name: 'Galleria test', address: '123 Greene Street', neighborhood: 'SoHo',
@@ -54,8 +54,11 @@ describe('city destinations and offline map assets', () => {
     expect(owned?.experience).toMatchObject({ type: 'owned_gallery', playerPropertyId: playerProperty.id, interior: 'gallery' });
     expect(destinations.find((item) => item.id === 'artist:artist-test')?.experience).toMatchObject({ type: 'artist_studio', npcKey: 'artist:artist-test' });
     expect(destinations.find((item) => item.id === 'artist:artist-test')?.entityId).toBe('artist-test');
+    expect(destinations.find((item) => item.id === 'artist:artist-test')?.districtId).toBe('tribeca');
     expect(destinations.find((item) => item.id === 'collector:collector-test')?.experience).toMatchObject({ type: 'collector', npcKey: relationship.npcKey });
+    expect(destinations.find((item) => item.id === 'collector:collector-test')?.districtId).toBe('chelsea');
     expect(destinations.find((item) => item.id === 'auction:auction-test')?.entityId).toBe('auction-test');
+    expect(destinations.find((item) => item.id === 'auction:auction-test')?.districtId).toBe('soho');
     const event = destinations.find((item) => item.id === 'event:event-test');
     expect(event).toMatchObject({ districtId: 'soho', entityId: 'event-test', lon: property.longitude, lat: property.latitude });
     expect(event?.experience).toMatchObject({ type: 'event', playerPropertyId: playerProperty.id });
@@ -65,6 +68,12 @@ describe('city destinations and offline map assets', () => {
     expect(destinations.filter((item) => item.id === 'artist:artist-test')).toHaveLength(1);
     expect(destinations.some((item) => item.id === `restoration:${data.id}`)).toBe(true);
     expect(destinations.some((item) => item.id === `meeting:${data.id}`)).toBe(true);
+    const greenwich = districts.find((district) => district.id === 'greenwich')!;
+    const greenwichDestinations = destinationsForDistrict(greenwich, [property], directory);
+    expect(greenwichDestinations.some((item) => item.id === 'restoration:greenwich')).toBe(true);
+    expect(greenwichDestinations.some((item) => item.id === 'meeting:greenwich')).toBe(true);
+    expect(greenwichDestinations.some((item) => item.id.startsWith('osm:') && !item.simulated)).toBe(true);
+    expect(greenwichDestinations.filter((item) => /^(artist|collector|auction):/.test(item.id))).toHaveLength(0);
     const longNameDestinations = districts.flatMap((district) => destinationsForDistrict(district, [property], { ...directory, artists: [{ id: 'long-artist', name: 'A'.repeat(240) } as Artist] }));
     const longArtist = longNameDestinations.find((item) => item.id === 'artist:long-artist')!;
     expect(longArtist.name).toHaveLength(180);

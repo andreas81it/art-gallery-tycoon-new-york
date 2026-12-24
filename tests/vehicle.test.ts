@@ -115,7 +115,7 @@ describe('vehicle road and building collisions', () => {
   });
 
   it('finds valid real-road spawns in every available district', () => {
-    for (const id of ['chelsea', 'soho', 'tribeca'] as const) {
+    for (const id of ['chelsea', 'greenwich', 'soho', 'tribeca'] as const) {
       const data = JSON.parse(readFileSync(new URL(`../public/data/city/${id}.json`, import.meta.url), 'utf8')) as CityDistrictData;
       const collisions = new VehicleCollisionManager(data, new RoadNetworkManager(data));
       const center = projectCityPoint(data.center[0], data.center[1], data.projection);
