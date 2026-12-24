@@ -1,12 +1,22 @@
 import json
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / 'public' / 'data' / 'city'
-DISTRICT_IDS = ('soho', 'tribeca')
-BOUNDARY_LAT = 40.7185
+DISTRICT_IDS = ('chelsea', 'greenwich', 'soho', 'tribeca')
+BOUNDARIES = (
+    ('chelsea', 'greenwich', 40.7395),
+    ('greenwich', 'soho', 40.7295),
+    ('soho', 'tribeca', 40.7185),
+)
+
+
+def district_for_shared_node(districts_here, latitude):
+    for north, south, boundary in BOUNDARIES:
+        if north in districts_here and south in districts_here:
+            return north if latitude >= boundary else south
+    return next(district_id for district_id in DISTRICT_IDS if district_id in districts_here)
 
 
 def build():
@@ -18,12 +28,9 @@ def build():
     roads = {}
     memberships = {}
     geographic = {}
-    shared_road_ids = None
 
     for district_id in DISTRICT_IDS:
         data = districts[district_id]
-        road_ids = {int(road['id']) for road in data['roads']}
-        shared_road_ids = road_ids if shared_road_ids is None else shared_road_ids & road_ids
         for road in data['roads']:
             identifier = int(road['id'])
             current = roads.get(identifier)
@@ -33,14 +40,7 @@ def build():
                 memberships.setdefault(int(node_id), set()).add(district_id)
         for node in data['nodes']:
             identifier = int(node[0])
-            if identifier in memberships:
-                geographic[identifier] = (float(node[3]), float(node[4]))
-
-    for district_id in DISTRICT_IDS:
-        for node in districts[district_id]['nodes']:
-            identifier = int(node[0])
-            if identifier in memberships:
-                geographic[identifier] = (float(node[3]), float(node[4]))
+            geographic[identifier] = (float(node[3]), float(node[4]))
 
     missing = sorted(set(memberships) - set(geographic))
     if missing:
@@ -54,10 +54,21 @@ def build():
         z = round((projection['referenceLat'] - lat) * projection['metersPerDegreeLat'], 2)
         nodes.append([identifier, x, z, round(lon, 6), round(lat, 6)])
         districts_here = memberships[identifier]
-        if len(districts_here) == 1:
-            node_districts[str(identifier)] = next(iter(districts_here))
-        else:
-            node_districts[str(identifier)] = 'soho' if lat >= BOUNDARY_LAT else 'tribeca'
+        node_districts[str(identifier)] = (
+            next(iter(districts_here)) if len(districts_here) == 1
+            else district_for_shared_node(districts_here, lat)
+        )
+
+    shared_road_pairs = {}
+    shared_road_ids = set()
+    for left_index, left in enumerate(DISTRICT_IDS):
+        left_roads = {int(road['id']) for road in districts[left]['roads']}
+        for right in DISTRICT_IDS[left_index + 1:]:
+            right_roads = {int(road['id']) for road in districts[right]['roads']}
+            shared = left_roads & right_roads
+            if shared:
+                shared_road_pairs[f'{left}:{right}'] = len(shared)
+                shared_road_ids.update(shared)
 
     output_roads = [roads[identifier] for identifier in sorted(roads)]
     shared_nodes = sum(1 for districts_here in memberships.values() if len(districts_here) > 1)
@@ -79,15 +90,16 @@ def build():
             'copyright': '© OpenStreetMap contributors',
             'license': 'ODbL 1.0',
             'service': 'Local district derivatives',
-            'osmTimestamp': max(timestamp for timestamp in timestamps if timestamp),
+            'osmTimestamp': max((timestamp for timestamp in timestamps if timestamp), default=None),
             'generatedAt': generated_at,
-            'query': 'Derived offline from public/data/city/soho.json and tribeca.json; no network request or runtime routing service.',
+            'query': 'Derived offline from public/data/city/chelsea.json, greenwich.json, soho.json and tribeca.json; no network request or runtime routing service.',
         },
         'counts': {
             'nodes': len(nodes),
             'roads': len(output_roads),
             'sharedNodes': shared_nodes,
-            'sharedRoads': len(shared_road_ids or set()),
+            'sharedRoads': len(shared_road_ids),
+            'sharedRoadPairs': shared_road_pairs,
         },
         'nodes': nodes,
         'roads': output_roads,

@@ -131,17 +131,17 @@ test('SoHo–Tribeca taxi and return chauffeur use the real graph, survive reloa
     data: { mode: 'automatic', origin: arrival.origin, destination: arrival.destination, route: arrival.route, appointmentId: null },
   });
   expect(automatic.status()).toBe(409);
-  const chelsea = await page.request.post(`/api/saves/${save.id}/transport/trips`, {
+  const unsupported = await page.request.post(`/api/saves/${save.id}/transport/trips`, {
     data: {
       mode: 'taxi',
-      origin: { ...arrival.origin, districtId: 'chelsea' },
+      origin: { ...arrival.origin, districtId: 'brooklyn' },
       destination: arrival.destination,
-      route: arrival.route.map((point, index) => index === 0 ? { ...point, districtId: 'chelsea' } : point),
+      route: arrival.route.map((point, index) => index === 0 ? { ...point, districtId: 'brooklyn' } : point),
       appointmentId: null,
     },
   });
-  expect(chelsea.status()).toBe(400);
-  expect(await chelsea.text()).toContain('SoHo e Tribeca');
+  expect(unsupported.status()).toBe(400);
+  expect(await unsupported.text()).toContain('quartiere non valido');
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
 });
@@ -178,6 +178,75 @@ test('personal driving crosses the shared OSM boundary without losing the garage
   expect(reloaded.vehicles[0].districtId).toBe('tribeca');
   expect(reloaded.vehicles[0].x).toBeCloseTo(garage.vehicles[0].x, 1);
   expect(reloaded.vehicles[0].z).toBeCloseTo(garage.vehicles[0].z, 1);
+  expect(errors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});
+
+test('Chelsea–Greenwich–SoHo taxi and return chauffeur use the real corridor and survive reload', async ({ page }) => {
+  test.setTimeout(420000);
+  const { errors, externalRequests } = monitor(page);
+  const save = await createSave(page, 'greenwich-corridor-e2e');
+  await openSave(page, save.id);
+  await openCity(page, 'Chelsea');
+  const destination = page.locator('.city-destination-card[data-district-id="soho"]').first();
+  await expect(destination).toBeVisible({ timeout: 60000 });
+  await destination.click();
+  await expect(page.locator('.city-interdistrict-note[data-interdistrict="chelsea-soho"]')).toBeVisible();
+  await expect(page.locator('.city-route-summary')).toBeVisible({ timeout: 60000 });
+  const createResponse = page.waitForResponse((response) => response.url().endsWith('/transport/trips') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Chiama un taxi', exact: true }).click();
+  expect((await createResponse).status()).toBe(201);
+  const hud = page.locator('.city-transport-hud');
+  await expect(hud).toBeVisible({ timeout: 30000 });
+  await expect.poll(async () => hud.getAttribute('data-status'), { timeout: 30000 }).toBe('in_progress');
+  await expect.poll(async () => hud.getAttribute('data-district-id'), { timeout: 120000, intervals: [500] }).toBe('greenwich');
+  const active = await (await page.request.get(`/api/saves/${save.id}/transport/active`)).json() as CityTransportTrip;
+  expect(active.districtIds).toEqual(['chelsea', 'greenwich', 'soho']);
+  expect(active.route.every((point) => Number.isInteger(point.nodeId) && Boolean(point.districtId))).toBe(true);
+  expect(active.progress).toBeGreaterThan(0);
+  expect(active.progress).toBeLessThan(1);
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Dashboard della galleria' })).toBeVisible({ timeout: 30000 });
+  await openCityTab(page);
+  const activeCard = page.locator('.city-map-active-trip');
+  await expect(activeCard).toBeVisible({ timeout: 60000 });
+  await activeCard.getByRole('button', { name: 'Riprendi', exact: true }).click();
+  await expect(hud).toBeVisible({ timeout: 60000 });
+  await expect.poll(async () => hud.getAttribute('data-district-id'), { timeout: 30000 }).toBe('greenwich');
+  const panel = page.locator('.city-transport-panel');
+  const completeResponse = page.waitForResponse((response) => response.url().includes('/transport/trips/') && response.request().method() === 'PATCH' && response.request().postDataJSON()?.action === 'complete');
+  await panel.getByRole('button', { name: 'Salta il trasferimento', exact: true }).click();
+  expect((await completeResponse).status()).toBe(200);
+  await expect(panel).toHaveAttribute('data-trip-status', 'completed');
+  const arrival = await (await page.request.get(`/api/saves/${save.id}/transport/last-arrival`)).json() as CityTransportTrip;
+  expect(arrival.position?.districtId).toBe('soho');
+  expect(arrival.destination.districtId).toBe('soho');
+
+  await panel.getByRole('button', { name: 'Pianifica un altro percorso', exact: true }).click();
+  const returnDestination = page.locator('.city-destination-card[data-district-id="chelsea"]').first();
+  await expect(returnDestination).toBeVisible({ timeout: 30000 });
+  await returnDestination.click();
+  await expect(page.locator('.city-route-summary')).toBeVisible({ timeout: 60000 });
+  await page.locator('.city-transport-modes').getByRole('button', { name: 'Autista privato', exact: true }).click();
+  const chauffeurCreate = page.waitForResponse((response) => response.url().endsWith('/transport/trips') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Prenota l’autista', exact: true }).click();
+  expect((await chauffeurCreate).status()).toBe(201);
+  await expect(hud).toBeVisible({ timeout: 30000 });
+  await expect.poll(async () => hud.getAttribute('data-status'), { timeout: 30000 }).toBe('in_progress');
+  await expect.poll(async () => hud.getAttribute('data-district-id'), { timeout: 120000, intervals: [500] }).toBe('greenwich');
+  const chauffeurComplete = page.waitForResponse((response) => response.url().includes('/transport/trips/') && response.request().method() === 'PATCH' && response.request().postDataJSON()?.action === 'complete');
+  await panel.getByRole('button', { name: 'Salta il trasferimento', exact: true }).click();
+  expect((await chauffeurComplete).status()).toBe(200);
+  const chauffeurArrival = await (await page.request.get(`/api/saves/${save.id}/transport/last-arrival`)).json() as CityTransportTrip;
+  expect(chauffeurArrival.mode).toBe('chauffeur');
+  expect(chauffeurArrival.position?.districtId).toBe('chelsea');
+  expect(chauffeurArrival.districtIds).toEqual(['soho', 'greenwich', 'chelsea']);
+
+  const automatic = await page.request.post(`/api/saves/${save.id}/transport/trips`, {
+    data: { mode: 'automatic', origin: arrival.origin, destination: arrival.destination, route: arrival.route, appointmentId: null },
+  });
+  expect(automatic.status()).toBe(409);
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
 });
