@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { CITY_DISTRICT_PROJECTIONS, projectCityPoint, type CityDistrictId, type CityPoint } from '../../../shared/city';
 import {
   EMPTY_TRANSPORT_TELEMETRY,
   TRANSPORT_TIME_SCALE,
   type CityTransportPosition,
+  type CityTransportRoutePoint,
   type CityTransportTrip,
   type CityTransportTelemetry,
   type TransportStatus,
@@ -27,6 +29,7 @@ interface TransportManagerOptions {
 export class TransportManager {
   readonly root = new THREE.Group();
   private trip: CityTransportTrip | null = null;
+  private districtId: CityDistrictId | null = null;
   private navigation: CityNavigation | null = null;
   private model: TransportModel | null = null;
   private motion: VehicleMotionState = createVehicleMotionState();
@@ -54,14 +57,14 @@ export class TransportManager {
 
   get position(): CityTransportPosition | null {
     if (!this.trip) return null;
-    return { districtId: this.trip.destination.districtId, x: this.motion.x, z: this.motion.z, heading: this.motion.heading };
+    return { districtId: this.districtId ?? this.trip.destination.districtId, x: this.motion.x, z: this.motion.z, heading: this.motion.heading };
   }
 
   get specs() {
     return this.model?.specs ?? null;
   }
 
-  start(trip: CityTransportTrip, navigation: CityNavigation, personal?: { catalogKey: VehicleCatalogKey; color: string }): void {
+  start(trip: CityTransportTrip, navigation: CityNavigation, personal?: { catalogKey: VehicleCatalogKey; color: string }, districtId?: CityDistrictId): void {
     this.clearModel();
     this.trip = trip;
     this.navigation = navigation;
@@ -77,14 +80,13 @@ export class TransportManager {
     this.model = createTransportModel(trip.mode, this.options.quality, trip.id, trip.mode === 'automatic' ? personal : undefined);
     this.root.add(this.model.group);
     const interpolated = interpolationForDistance(navigation, this.traveled);
-    this.motion = createVehicleMotionState({
-      districtId: trip.destination.districtId,
-      x: trip.position?.x ?? interpolated.point.x,
-      z: trip.position?.z ?? interpolated.point.z,
-      heading: trip.position?.heading ?? interpolated.heading,
-      parked: true,
-    });
-    if (trip.position && trip.progress > 0) {
+    this.districtId = trip.position?.districtId ?? districtId ?? interpolated.point.districtId ?? trip.origin.districtId;
+    const savedHere = trip.position?.districtId === this.districtId;
+    const initial = savedHere && trip.position
+      ? { x: trip.position.x, z: trip.position.z, heading: trip.position.heading }
+      : { ...localizedPoint(interpolated.point, this.districtId), heading: interpolated.heading };
+    this.motion = createVehicleMotionState({ ...initial, parked: true });
+    if (savedHere && trip.position && trip.progress > 0) {
       const projected = navigationProgress(navigation, trip.position, this.traveled);
       this.traveled = Math.max(this.traveled, projected.traveledDistance);
     }
@@ -109,8 +111,10 @@ export class TransportManager {
       const duration = Math.max(0.001, trip.waitSeconds);
       const approach = trip.waitSeconds <= 0 ? 0 : Math.max(0, 38 * (1 - Math.min(1, this.waited / duration)));
       const interpolated = interpolationForDistance(navigation, approach);
-      this.motion.x = interpolated.point.x;
-      this.motion.z = interpolated.point.z;
+      this.districtId = interpolated.point.districtId ?? this.districtId ?? trip.origin.districtId;
+      const localized = localizedPoint(interpolated.point, this.districtId);
+      this.motion.x = localized.x;
+      this.motion.z = localized.z;
       this.motion.heading = interpolated.heading + (approach > 0.1 ? Math.PI : 0);
       this.motion.speed = approach > 0.1 ? 4.5 : 0;
       this.motion.parked = false;
@@ -138,10 +142,12 @@ export class TransportManager {
       this.speed = moveTowards(this.speed, targetSpeed, (targetSpeed > this.speed ? 3.2 * environment.grip : 6.5) * dt);
       this.traveled = Math.min(navigation.distance, this.traveled + this.speed * dt * TRANSPORT_TIME_SCALE);
       const interpolated = interpolationForDistance(navigation, this.traveled);
+      this.districtId = interpolated.point.districtId ?? this.districtId ?? trip.origin.districtId;
+      const localized = localizedPoint(interpolated.point, this.districtId);
       const headingDelta = angleDelta(this.motion.heading, interpolated.heading);
       this.motion.heading += headingDelta * Math.min(1, dt * 7);
-      this.motion.x = interpolated.point.x;
-      this.motion.z = interpolated.point.z;
+      this.motion.x = localized.x;
+      this.motion.z = localized.z;
       this.motion.speed = this.speed;
       this.motion.steering = Math.max(-0.45, Math.min(0.45, headingDelta * 1.8));
       this.motion.wheelSpin += this.speed * dt * TRANSPORT_TIME_SCALE / Math.max(0.2, model.specs.wheelRadius);
@@ -170,6 +176,7 @@ export class TransportManager {
   clear(): void {
     this.clearModel();
     this.trip = null;
+    this.districtId = null;
     this.navigation = null;
     this.status = null;
     this.speed = 0;
@@ -196,8 +203,10 @@ export class TransportManager {
     this.traveled = navigation.distance;
     this.speed = 0;
     this.status = 'completed';
-    this.motion.x = interpolated.point.x;
-    this.motion.z = interpolated.point.z;
+    this.districtId = interpolated.point.districtId ?? trip.destination.districtId;
+    const localized = localizedPoint(interpolated.point, this.districtId);
+    this.motion.x = localized.x;
+    this.motion.z = localized.z;
     this.motion.heading = interpolated.heading;
     this.motion.speed = 0;
     this.motion.parked = true;
@@ -223,6 +232,7 @@ export class TransportManager {
       : Math.max(0, navigation.durationSeconds - current.point.durationSeconds) / TRANSPORT_TIME_SCALE;
     this.options.onTelemetry({
       tripId: trip.id,
+      districtId: this.districtId,
       mode: trip.mode,
       status: this.status,
       speedKmh: Math.abs(this.speed) * 3.6,
@@ -238,6 +248,10 @@ export class TransportManager {
     this.model?.dispose();
     this.model = null;
   }
+}
+
+function localizedPoint(point: CityTransportRoutePoint, districtId: CityDistrictId): CityPoint {
+  return projectCityPoint(point.lon, point.lat, CITY_DISTRICT_PROJECTIONS[districtId]);
 }
 
 function moveTowards(value: number, target: number, amount: number): number {

@@ -216,6 +216,8 @@
 .city-route-endpoints > div span { color: var(--muted); font-size: 7px; letter-spacing: .08em; text-transform: uppercase; }
 .city-route-endpoints > div strong { margin-top: 3px; font-size: 10px; line-height: 1.4; }
 .city-route-error { margin: 0 16px 14px; border-left: 2px solid #a7664f; padding: 10px; background: #f2e8dc; color: #795747; font-size: 9px; line-height: 1.5; }
+.city-interdistrict-note { display: flex; align-items: flex-start; gap: 8px; margin: 0 16px 14px; border-left: 2px solid #b79a67; padding: 10px; background: #f2ecdf; color: #806c48; font-size: 9px; line-height: 1.5; }
+.city-interdistrict-note svg { flex: 0 0 auto; margin-top: 1px; }
 .city-route-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0 16px 12px; border: 1px solid var(--stone); background: var(--stone); }
 .city-route-summary > div { padding: 11px; background: #f5f2ea; }
 .city-route-summary svg { color: var(--gold-dark); }

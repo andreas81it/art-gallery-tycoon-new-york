@@ -313,6 +313,7 @@ export class VehicleManager {
     const speedKmh = this.motion.speed * 3.6;
     this.options.onTelemetry({
       vehicleId: this.vehicle.id,
+      districtId: this.data?.id ?? null,
       driving: this.driving,
       speedKmh,
       gear: this.motion.parked ? 'P' : speedKmh < -0.2 ? 'R' : Math.abs(speedKmh) < 0.2 ? 'N' : 'D',
@@ -346,8 +347,8 @@ export class VehicleManager {
     this.options.onPersist(this.vehicle.id, position);
   }
 
-  dispose(): void {
-    this.flush();
+  dispose(flush = true): void {
+    if (flush) this.flush();
     this.clearTouch();
     this.removeModel();
     this.root.removeFromParent();

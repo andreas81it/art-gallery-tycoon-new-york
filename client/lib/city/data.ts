@@ -1,4 +1,4 @@
-import type { CityDistrictData, CityDistrictId, CityIndex } from '../../../shared/city';
+import type { CityDistrictData, CityDistrictId, CityIndex, CityRoutingData } from '../../../shared/city';
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -7,6 +7,7 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 let indexPromise: Promise<CityIndex> | null = null;
+let routingPromise: Promise<CityRoutingData> | null = null;
 const districtPromises = new Map<CityDistrictId, Promise<CityDistrictData>>();
 
 export function loadCityIndex(): Promise<CityIndex> {
@@ -17,6 +18,16 @@ export function loadCityIndex(): Promise<CityIndex> {
     });
   }
   return indexPromise;
+}
+
+export function loadCityRouting(): Promise<CityRoutingData> {
+  if (!routingPromise) {
+    routingPromise = fetchJson<CityRoutingData>('/data/city/routing.json').catch((error) => {
+      routingPromise = null;
+      throw error;
+    });
+  }
+  return routingPromise;
 }
 
 export function loadCityDistrict(id: CityDistrictId): Promise<CityDistrictData> {

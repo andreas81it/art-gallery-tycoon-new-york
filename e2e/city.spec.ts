@@ -44,9 +44,9 @@ test('phase 1 city is explorable offline in Chelsea, SoHo and Tribeca', async ({
   await page.screenshot({ path: 'test-results/city-overview.png', fullPage: false });
 
   for (const district of ['Chelsea', 'SoHo', 'Tribeca']) {
-    const districtResponse = page.waitForResponse((response) => response.url().endsWith(`/data/city/${district.toLowerCase()}.json`));
+    const districtAsset = await page.request.get(`/data/city/${district.toLowerCase()}.json`);
+    expect(districtAsset.status()).toBe(200);
     await page.locator('.city-district-tabs button').filter({ hasText: district }).click();
-    expect((await districtResponse).status()).toBe(200);
     await expect(page.locator('.city-district-detail h2')).toHaveText(district, { timeout: 30000 });
     await page.locator('.city-district-detail button').filter({ hasText: 'Esplora il quartiere in 3D' }).click();
     await expect(page.locator('.city-webgl-canvas')).toBeVisible({ timeout: 120000 });

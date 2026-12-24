@@ -6,14 +6,15 @@ import type { CityTransportRoutePoint } from '../../../shared/transport';
 import { cityMapStyle } from '../../lib/city/map-style';
 import { cx } from '../../lib/format';
 
-export function CityStrategicMap({ index, districtId, destinations, selectedDestinationId, routePoints, onDistrictSelect, onDestinationSelect }: {
+export function CityStrategicMap({ index, districtId, destinations, selectedDestinationId, selectedDestinationDistrictId, routePoints, onDistrictSelect, onDestinationSelect }: {
   index: CityIndex;
   districtId: CityDistrictId | null;
   destinations: CityDestination[];
   selectedDestinationId: string | null;
+  selectedDestinationDistrictId: CityDistrictId | null;
   routePoints: CityTransportRoutePoint[] | null;
   onDistrictSelect: (id: CityDistrictId) => void;
-  onDestinationSelect: (id: string) => void;
+  onDestinationSelect: (id: string, districtId: CityDistrictId) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -81,7 +82,7 @@ export function CityStrategicMap({ index, districtId, destinations, selectedDest
     destinations.forEach((destination) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = cx('city-destination-marker', `kind-${destination.kind}`, selectedDestinationId === destination.id && 'active');
+      button.className = cx('city-destination-marker', `kind-${destination.kind}`, selectedDestinationId === destination.id && selectedDestinationDistrictId === destination.districtId && 'active');
       button.setAttribute('aria-label', `${destination.name}, ${destination.kindLabel}`);
       const dot = document.createElement('span');
       dot.className = 'city-destination-dot';
@@ -91,13 +92,13 @@ export function CityStrategicMap({ index, districtId, destinations, selectedDest
       button.append(dot, label);
       button.addEventListener('click', (event) => {
         event.stopPropagation();
-        onDestinationSelect(destination.id);
+        onDestinationSelect(destination.id, destination.districtId);
         map.flyTo({ center: [destination.lon, destination.lat], zoom: Math.max(map.getZoom(), 14.5), duration: 550 });
       });
       const marker = new Marker({ element: button, anchor: 'center' }).setLngLat([destination.lon, destination.lat]).addTo(map);
-      destinationMarkers.current.set(destination.id, marker);
+      destinationMarkers.current.set(`${destination.districtId}:${destination.id}`, marker);
     });
-  }, [destinations, ready, selectedDestinationId, onDestinationSelect]);
+  }, [destinations, ready, selectedDestinationId, selectedDestinationDistrictId, onDestinationSelect]);
 
   useEffect(() => {
     const map = mapRef.current;

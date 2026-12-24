@@ -1,4 +1,4 @@
-import type { CityDistrictData, CityPoint } from '../../../shared/city';
+import type { CityPoint, CityRoadNetworkData } from '../../../shared/city';
 
 export interface CityRoadEdge {
   from: number;
@@ -31,7 +31,7 @@ export class RoadNetworkManager {
   readonly incident = new Map<number, CityRoadEdge[]>();
   readonly edges: CityRoadEdge[] = [];
 
-  constructor(data: CityDistrictData) {
+  constructor(data: CityRoadNetworkData) {
     for (const [id, x, z, lon, lat] of data.nodes) {
       this.nodes.set(id, { id, x, z, lon, lat });
       this.adjacency.set(id, []);

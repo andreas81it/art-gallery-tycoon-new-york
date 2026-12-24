@@ -4,6 +4,7 @@ The files in this directory are local derivatives of **© OpenStreetMap contribu
 
 - `chelsea.json`, `soho.json`, `tribeca.json`: district geometry, OSM node IDs, routable road attributes, building footprints, areas and named cultural POIs.
 - `overview.geojson`: a deduplicated MapLibre overview of the same source data.
+- `routing.json`: the offline SoHo–Tribeca directed road-graph derivative, retaining OSM way/node IDs, geographic coordinates, road attributes and district membership.
 - `index.json`: district metadata, counts, source timestamps and the exact Overpass queries used for the extracts.
 
 License: [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Attribution is also visible in the game UI. The geographic derivatives must remain associated with this notice and the ODbL terms when redistributed.
@@ -21,6 +22,14 @@ Extract date: **23 December 2026**. Exact OSM timestamps and generation timestam
 | Tribeca | `40.7075,-74.0165,40.7185,-73.9965` |
 
 The queries retain roads classified as motorway/trunk/primary/secondary/tertiary/residential/unclassified/living_street/pedestrian/service and their links, building ways, water/riverbank ways, parks/pitches/grass/forest/recreation areas, and named museum/gallery/attraction/artwork/arts-centre/theatre/art-shop POIs. Unnamed POIs and non-road `highway` tags such as elevators are excluded from the road graph.
+
+## Offline SoHo–Tribeca routing derivative
+
+`routing.json` is derived exclusively from the checked-in `soho.json` and `tribeca.json` files by `scripts/build_city_routing.py`. The builder performs no network request. It merges roads and nodes by their real OSM identifiers, uses the SoHo local projection, and assigns shared nodes to SoHo or Tribeca at latitude `40.7185`. The current derivative contains 11,365 routing nodes, 1,942 roads, 205 shared nodes and 23 shared roads.
+
+This is a geographic database derivative under the same ODbL 1.0 terms, not an original or public-domain dataset. Keep this notice and the OpenStreetMap attribution with it. Route progress, district membership used by the game, fares and vehicle state are separate simulated game data.
+
+Only SoHo and Tribeca are connected by this derivative. Chelsea has no verified connecting corridor in the checked-in extracts, so no Chelsea connector, straight-line route or synthetic link district is generated. Chelsea–SoHo and routes to other neighborhoods remain unavailable rather than being fabricated.
 
 ## Transformations and simulated content
 
@@ -47,3 +56,11 @@ python3 scripts/build_city_districts.py --source-dir /tmp/art-gallery-tycoon-cit
 ```
 
 Use `--only chelsea`, `--only soho` or `--only tribeca` for a single district. The script uses only the Python standard library. Public Overpass capacity errors are retried with backoff; no public service is used as a runtime gameplay dependency.
+
+Rebuild the unified routing derivative offline, without Overpass or any other network service:
+
+```bash
+python3 scripts/build_city_routing.py
+```
+
+This second script also uses only the Python standard library and reads only the two checked-in district JSON files.

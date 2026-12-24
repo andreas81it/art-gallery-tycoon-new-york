@@ -6,12 +6,19 @@ import {
 } from 'lucide-react';
 import {
   CITY_CAMERA_LABELS,
+  CITY_DISTRICT_NAMES,
+  CITY_DISTRICT_PROJECTIONS,
+  CITY_ROUTING_BOUNDARY_LAT,
+  CITY_ROUTING_DISTRICT_IDS,
+  convertCityPoint,
+  unprojectCityPoint,
   type CityCameraMode,
   type CityDestination,
   type CityDistrictData,
   type CityDistrictId,
   type CityIndex,
   type CityRenderStats,
+  type CityRoutingData,
   projectCityPoint,
 } from '../../../shared/city';
 import type { DashboardData, PageName, Property } from '../../../shared/types';
@@ -30,6 +37,7 @@ import {
   type CityTransportTelemetry,
   type CityTransportTrip,
   type TransportMode,
+  transportServesDistrict,
 } from '../../../shared/transport';
 import {
   EMPTY_VEHICLE_TELEMETRY,
@@ -40,12 +48,13 @@ import {
   type VehicleCatalogKey,
 } from '../../../shared/vehicle';
 import { api } from '../../lib/api';
-import { loadCityDistrict, loadCityIndex } from '../../lib/city/data';
+import { loadCityDistrict, loadCityIndex, loadCityRouting } from '../../lib/city/data';
 import { destinationsForDistrict } from '../../lib/city/destinations';
+import { vehicleDistrictTransition } from '../../lib/city/district-transition';
 import { useCityProfessionalDirectory } from '../../lib/city/use-professional-directory';
 import { RoadNetworkManager } from '../../lib/city/road-network';
 import { RoutePlanner } from '../../lib/city/route-planner';
-import { buildNavigation, navigationFromPoints, navigationProgress, type CityNavigation } from '../../lib/city/navigation';
+import { buildNavigation, navigationForDistrict, navigationFromPoints, navigationProgress, type CityNavigation } from '../../lib/city/navigation';
 import { consumeCityTripRequest, type CityTripRequest } from '../../lib/city/trip-request';
 import type { VehicleTouchControl } from '../../lib/city/vehicle-manager';
 import { CityWorldManager } from '../../lib/city/world';
@@ -65,6 +74,10 @@ const COLLISION_LABELS = {
   vehicle: 'Ostacolo: veicolo',
   pedestrian: 'Attenzione: pedone',
 };
+
+function isRoutingDistrict(districtId: CityDistrictId | null | undefined): boolean {
+  return Boolean(districtId && (CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(districtId));
+}
 
 function mergeCityClockDashboard(current: DashboardData, next: DashboardData): DashboardData {
   if (current.save.week !== next.save.week || current.save.gameDate !== next.save.gameDate) return current;
@@ -95,6 +108,10 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const [districtId, setDistrictId] = useState<CityDistrictId | null>(null);
   const [data, setData] = useState<CityDistrictData | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedDistrictId, setSelectedDistrictId] = useState<CityDistrictId | null>(null);
+  const [routingData, setRoutingData] = useState<CityRoutingData | null>(null);
+  const [routingError, setRoutingError] = useState('');
+  const [catalogData, setCatalogData] = useState<Partial<Record<CityDistrictId, CityDistrictData>>>({});
   const [cameraMode, setCameraMode] = useState<CityCameraMode>('isometric');
   const [stats, setStats] = useState<CityRenderStats | null>(null);
   const [loadingDistrict, setLoadingDistrict] = useState(false);
@@ -118,6 +135,10 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const worldRef = useRef<CityWorldManager | null>(null);
   const loadSequence = useRef(0);
   const garageRef = useRef<CityGarage | null>(null);
+  const dataRef = useRef<CityDistrictData | null>(null);
+  const catalogDataRef = useRef<Partial<Record<CityDistrictId, CityDistrictData>>>({});
+  const activeVehicleRef = useRef<CityGarage['vehicles'][number] | null>(null);
+  const transportRunningRef = useRef(false);
   const cameraModeRef = useRef(cameraMode);
   const mountedRef = useRef(true);
   const persistSequence = useRef(0);
@@ -125,15 +146,23 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const pendingTripRequest = useRef<CityTripRequest | null>(null);
   const startedTransportRef = useRef<string | null>(null);
   const navigateWhenReadyRef = useRef(false);
+  const districtTransitionRef = useRef(false);
+  const districtTransitionSequence = useRef(0);
   const transportProgressSequence = useRef(0);
   const transportMutationSequence = useRef(0);
+  const transportDistrictSequence = useRef(0);
   const transportWaitApplied = useRef<Set<string>>(new Set());
   const quality = dashboard.save.settings.quality;
   const saveId = dashboard.save.id;
   const dashboardRef = useRef(dashboard);
   dashboardRef.current = dashboard;
+  dataRef.current = data;
+  catalogDataRef.current = catalogData;
   const { directory, error: directoryError, reload: reloadDirectory } = useCityProfessionalDirectory(saveId);
   const destinations = useMemo(() => data ? destinationsForDistrict(data, properties, directory) : [], [data, properties, directory]);
+  const catalogDestinations = useMemo(() => Object.values(catalogData)
+    .filter((district): district is CityDistrictData => Boolean(district))
+    .flatMap((district) => destinationsForDistrict(district, properties, directory)), [catalogData, properties, directory]);
   cameraModeRef.current = cameraMode;
 
   const updateGarage = useCallback((next: CityGarage) => {
@@ -167,6 +196,16 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   useEffect(() => {
     let active = true;
+    loadCityRouting().then((result) => {
+      if (active) setRoutingData(result);
+    }).catch((reason) => {
+      if (active) setRoutingError(reason instanceof Error ? reason.message : 'Routing interquartiere non disponibile');
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     garageRef.current = null;
     setGarage(null);
     api.garage(saveId).then((result) => {
@@ -177,23 +216,25 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     return () => { active = false; };
   }, [saveId, notify, updateGarage]);
 
-  const loadDistrict = useCallback(async (id: CityDistrictId, explore: boolean) => {
+  const loadDistrict = useCallback(async (id: CityDistrictId, explore: boolean, automatic = false) => {
     const currentTrip = activeTripRef.current;
-    if (currentTrip && (currentTrip.status === 'waiting' || currentTrip.status === 'in_progress') && startedTransportRef.current === currentTrip.id) {
+    if (!automatic && currentTrip && (currentTrip.status === 'waiting' || currentTrip.status === 'in_progress') && startedTransportRef.current === currentTrip.id) {
       notify('Completa o annulla il viaggio in corso prima di cambiare quartiere.', 'error');
-      return;
+      return false;
     }
-    if (currentTrip && (currentTrip.status === 'completed' || currentTrip.status === 'cancelled')) {
+    if (!automatic && currentTrip && (currentTrip.status === 'completed' || currentTrip.status === 'cancelled')) {
       updateActiveTrip(null);
       setAppointmentId(null);
     }
+    if (automatic) worldRef.current?.suspend();
     startedTransportRef.current = null;
-    worldRef.current?.flushVehicle();
+    if (!automatic) worldRef.current?.flushVehicle();
     const sequence = ++loadSequence.current;
     setDistrictId(id);
     setLoadingDistrict(true);
     setWorldError('');
     setSelectedId(null);
+    setSelectedDistrictId(null);
     setData(null);
     setStats(null);
     setTelemetry({ ...EMPTY_VEHICLE_TELEMETRY });
@@ -201,18 +242,43 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     if (!explore) setView('map');
     try {
       const result = await loadCityDistrict(id);
-      if (sequence !== loadSequence.current) return;
+      if (sequence !== loadSequence.current) return false;
       setData(result);
       if (explore) setView('explore');
+      return true;
     } catch (reason) {
-      if (sequence !== loadSequence.current) return;
+      if (sequence !== loadSequence.current) return false;
       const message = reason instanceof Error ? reason.message : 'Quartiere non disponibile';
       setWorldError(message);
       notify(message, 'error');
+      return false;
     } finally {
       if (sequence === loadSequence.current) setLoadingDistrict(false);
     }
   }, [notify, updateActiveTrip]);
+
+  useEffect(() => {
+    let active = true;
+    const current = data ? [data] : [];
+    const currentIds = current.map((district) => district.id);
+    const connectedIds = data && routingData && isRoutingDistrict(data.id)
+      ? routingData.districtIds.filter((id) => !currentIds.includes(id))
+      : [];
+    const ids = [...currentIds, ...connectedIds];
+    Promise.all(ids.map((id) => id === data?.id && data ? Promise.resolve(data) : loadCityDistrict(id))).then((districts) => {
+      if (!active) return;
+      const next: Partial<Record<CityDistrictId, CityDistrictData>> = {};
+      for (const district of districts) next[district.id] = district;
+      for (const district of current) next[district.id] = district;
+      setCatalogData(next);
+    }).catch(() => {
+      if (!active) return;
+      const next: Partial<Record<CityDistrictId, CityDistrictData>> = {};
+      for (const district of current) next[district.id] = district;
+      setCatalogData(next);
+    });
+    return () => { active = false; };
+  }, [data, routingData]);
 
   useEffect(() => {
     let active = true;
@@ -243,7 +309,8 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       if (pending) {
         pendingTripRequest.current = pending;
         setAppointmentId(pending.appointmentId || null);
-        void loadDistrict(pending.destination.districtId, !trip);
+        const resumeDistrict = trip?.position?.districtId ?? trip?.origin.districtId ?? pending.destination.districtId;
+        void loadDistrict(resumeDistrict, !trip, Boolean(trip));
       }
     }).catch((reason) => {
       if (active) notify(reason instanceof Error ? reason.message : 'Trasporti non disponibili', 'error');
@@ -253,23 +320,41 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   useEffect(() => {
     const pending = pendingTripRequest.current;
-    if (!pending || !data || data.id !== pending.destination.districtId) return;
+    if (!pending || !data) return;
     setSelectedId(pending.destination.id);
+    setSelectedDistrictId(pending.destination.districtId);
     pendingTripRequest.current = null;
-  }, [data, destinations]);
+  }, [data, catalogDestinations]);
 
-  const selected = useMemo(() => destinations.find((item) => item.id === selectedId) ?? null, [destinations, selectedId]);
+  const selected = useMemo(() => catalogDestinations.find((item) => item.id === selectedId && item.districtId === selectedDistrictId)
+    ?? destinations.find((item) => item.id === selectedId && item.districtId === (selectedDistrictId ?? data?.id))
+    ?? null,
+  [catalogDestinations, destinations, selectedId, selectedDistrictId, data?.id]);
   const network = useMemo(() => data ? new RoadNetworkManager(data) : null, [data]);
   const planner = useMemo(() => network ? new RoutePlanner(network) : null, [network]);
+  const routingNetwork = useMemo(() => routingData && data && isRoutingDistrict(data.id) ? new RoadNetworkManager(routingData) : null, [routingData, data?.id]);
+  const routingPlanner = useMemo(() => routingNetwork ? new RoutePlanner(routingNetwork) : null, [routingNetwork]);
+  const crossDistrict = Boolean(selected && data && selected.districtId !== data.id);
+  const routingDistrictsSupported = Boolean(selected && data && isRoutingDistrict(data.id) && isRoutingDistrict(selected.districtId));
+  const routingSupported = Boolean(routingDistrictsSupported && routingData);
   const access = useMemo(() => {
-    if (!planner || !selected) return null;
+    if (!selected || !data) return null;
+    if (crossDistrict) {
+      if (!routingPlanner || !routingData || !routingSupported) return null;
+      const point = convertCityPoint(selected, CITY_DISTRICT_PROJECTIONS[selected.districtId], routingData.projection);
+      const node = routingPlanner.nearestAccessNode({ ...selected, ...point });
+      if (!node) return null;
+      return { node, distance: Math.hypot(node.x - point.x, node.z - point.z) };
+    }
+    if (!planner) return null;
     const node = planner.nearestAccessNode(selected);
     if (!node) return null;
     return { node, distance: Math.hypot(node.x - selected.x, node.z - selected.z) };
-  }, [planner, selected]);
+  }, [planner, routingPlanner, routingData, routingSupported, crossDistrict, selected, data]);
   const activeVehicle = garage?.vehicles.find((vehicle) => vehicle.id === garage.activeVehicleId) ?? null;
+  activeVehicleRef.current = activeVehicle;
   const activeSpecs = activeVehicle ? VEHICLE_CATALOG_BY_KEY[activeVehicle.catalogKey] : null;
-  const inspectorDestination = selected ?? (activeTrip && data?.id === activeTrip.destination.districtId ? activeTrip.destination : null);
+  const inspectorDestination = selected ?? (activeTrip && data && transportServesDistrict(activeTrip, data.id) ? activeTrip.destination : null);
   const origin = useMemo<CityDestination | null>(() => {
     if (!data) return null;
     if (activeTrip && activeTrip.origin.districtId === data.id) return activeTrip.origin;
@@ -308,18 +393,45 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       simulated: true,
     };
   }, [data, activeTrip, activeVehicle, activeSpecs, destinations]);
-  const navigation = useMemo<CityNavigation | null>(() => {
-    if (activeTrip && data?.id === activeTrip.destination.districtId) {
+  const planningNavigation = useMemo<CityNavigation | null>(() => {
+    if (activeTrip && data && transportServesDistrict(activeTrip, data.id)) {
       return navigationFromPoints(activeTrip.route, activeTrip.distance, activeTrip.durationSeconds);
     }
-    if (!planner || !network || !origin || !inspectorDestination) return null;
+    if (!data || !origin || !inspectorDestination) return null;
+    if (inspectorDestination.districtId !== data.id) {
+      if (!routingPlanner || !routingNetwork || !routingData || !routingSupported) return null;
+      const globalOrigin = { ...origin, ...convertCityPoint(origin, data.projection, routingData.projection) };
+      const globalDestination = {
+        ...inspectorDestination,
+        ...convertCityPoint(inspectorDestination, CITY_DISTRICT_PROJECTIONS[inspectorDestination.districtId], routingData.projection),
+      };
+      const route = routingPlanner.findRouteBetweenPoints(globalOrigin, globalDestination, { mode: 'driving' });
+      if (!route || route.distance < 5) return null;
+      const result = buildNavigation(route, routingNetwork, (nodeId) => routingData.nodeDistricts[String(nodeId)]);
+      if (result.points[0]) result.points[0].districtId = data.id;
+      const last = result.points[result.points.length - 1];
+      if (last) last.districtId = inspectorDestination.districtId;
+      return result;
+    }
+    if (!planner || !network) return null;
     const route = planner.findRouteBetweenPoints(origin, inspectorDestination, { mode: 'driving' });
-    return route && route.distance >= 5 ? buildNavigation(route, network) : null;
-  }, [activeTrip, data, planner, network, origin, inspectorDestination]);
+    return route && route.distance >= 5 ? buildNavigation(route, network, () => data.id) : null;
+  }, [activeTrip, data, planner, network, routingPlanner, routingNetwork, routingData, routingSupported, origin, inspectorDestination]);
+  const navigation = useMemo<CityNavigation | null>(() => planningNavigation && data
+    ? navigationForDistrict(planningNavigation.points, data, planningNavigation.distance, planningNavigation.durationSeconds)
+    : null,
+  [planningNavigation, data]);
   const routeError = inspectorDestination && !activeTrip && !navigation
-    ? 'Nessun percorso stradale valido collega questi punti nel quartiere caricato. Prova un’altra destinazione o un diverso punto di partenza.'
+    ? crossDistrict && !routingDistrictsSupported
+      ? 'Il routing interquartiere è disponibile soltanto tra SoHo e Tribeca. Chelsea resterà esclusa finché non saranno disponibili dati OSM stradali collegati.'
+      : crossDistrict && !routingData && !routingError
+        ? 'Caricamento del grafo stradale interquartiere…'
+        : crossDistrict && routingError
+          ? routingError
+          : 'Nessun percorso stradale valido collega questi punti. Prova un’altra destinazione o un diverso punto di partenza.'
     : '';
   const transportRunning = Boolean(activeTrip && transportTelemetry.tripId === activeTrip.id && (transportTelemetry.status === 'waiting' || transportTelemetry.status === 'in_progress'));
+  transportRunningRef.current = transportRunning;
   const transportGuidance = useMemo(() => navigation && transportRunning
     ? navigationProgress(navigation, transportTelemetry, transportTelemetry.progress * navigation.distance)
     : null,
@@ -350,25 +462,60 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   }
 
   useEffect(() => {
-    if (activeTrip && data?.id === activeTrip.destination.districtId) {
+    if (activeTrip && data && transportServesDistrict(activeTrip, data.id)) {
       setSelectedId(activeTrip.destination.id);
+      setSelectedDistrictId(activeTrip.destination.districtId);
       setAppointmentId(activeTrip.appointmentId);
     }
   }, [activeTrip?.id, data?.id]);
 
-  const filteredDestinations = useMemo(() => destinations.filter((destination) => {
+  const filteredDestinations = useMemo(() => catalogDestinations.filter((destination) => {
     const matchesSearch = `${destination.name} ${destination.kindLabel} ${destination.address}`.toLowerCase().includes(search.trim().toLowerCase());
     const matchesKind = kindFilter === 'all' || (kindFilter === 'other'
       ? !['property', 'gallery', 'museum'].includes(destination.kind)
       : destination.kind === kindFilter);
     return matchesSearch && matchesKind;
-  }), [destinations, search, kindFilter]);
+  }), [catalogDestinations, search, kindFilter]);
 
-  const handleWorldSelect = useCallback((id: string | null) => setSelectedId(id), []);
+  const handleWorldSelect = useCallback((id: string | null) => {
+    setSelectedId(id);
+    setSelectedDistrictId(id ? dataRef.current?.id ?? null : null);
+  }, []);
   const handleStats = useCallback((next: CityRenderStats) => setStats(next), []);
   const handleCameraChange = useCallback((mode: CityCameraMode) => setCameraMode(mode), []);
   const handleWorldError = useCallback((message: string) => setWorldError(message), []);
-  const handleVehicleTelemetry = useCallback((next: CityVehicleTelemetry) => setTelemetry(next), []);
+  const handleVehicleTelemetry = useCallback((next: CityVehicleTelemetry) => {
+    setTelemetry(next);
+    const currentData = dataRef.current;
+    const currentVehicle = activeVehicleRef.current;
+    if (!next.driving || !next.districtId || next.districtId !== currentData?.id || districtTransitionRef.current || transportRunningRef.current) return;
+    if (currentData.id !== 'soho' && currentData.id !== 'tribeca') return;
+    const geographic = unprojectCityPoint(next, currentData.projection);
+    const nextDistrict: CityDistrictId | null = currentData.id === 'soho' && geographic.lat <= CITY_ROUTING_BOUNDARY_LAT
+      ? 'tribeca'
+      : currentData.id === 'tribeca' && geographic.lat >= CITY_ROUTING_BOUNDARY_LAT
+        ? 'soho'
+        : null;
+    const destinationData = nextDistrict ? catalogDataRef.current[nextDistrict] : null;
+    if (!nextDistrict || !destinationData || !currentVehicle) return;
+    const position = vehicleDistrictTransition(next, currentData, destinationData, VEHICLE_CATALOG_BY_KEY[currentVehicle.catalogKey]);
+    if (!position) return;
+    districtTransitionRef.current = true;
+    const transitionSequence = ++districtTransitionSequence.current;
+    worldRef.current?.suspend();
+    navigateWhenReadyRef.current = true;
+    const sequence = ++persistSequence.current;
+    void api.saveVehiclePosition(saveId, currentVehicle.id, position).then((nextGarage) => {
+      if (sequence === persistSequence.current) updateGarage(nextGarage);
+      return loadDistrict(position.districtId, true, true);
+    }).catch((reason) => {
+      navigateWhenReadyRef.current = false;
+      worldRef.current?.resume();
+      notify(reason instanceof Error ? reason.message : 'Passaggio di quartiere non riuscito', 'error');
+    }).finally(() => {
+      if (transitionSequence === districtTransitionSequence.current) districtTransitionRef.current = false;
+    });
+  }, [loadDistrict, notify, saveId, updateGarage]);
   const handleVehicleNotice = useCallback((message: string, tone?: 'success' | 'error') => notify(message, tone), [notify]);
   const handleVehiclePersist = useCallback((vehicleId: string, position: CityVehiclePosition) => {
     const sequence = ++persistSequence.current;
@@ -379,7 +526,40 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     });
   }, [saveId, notify, updateGarage]);
 
-  const handleTransportTelemetry = useCallback((next: CityTransportTelemetry) => setTransportTelemetry(next), []);
+  const handleTransportTelemetry = useCallback((next: CityTransportTelemetry) => {
+    setTransportTelemetry(next);
+    const trip = activeTripRef.current;
+    const currentData = dataRef.current;
+    if (!trip || next.tripId !== trip.id || !next.districtId || districtTransitionRef.current) return;
+    if (next.districtId === currentData?.id) return;
+    if ((next.status !== 'waiting' && next.status !== 'in_progress') || (trip.status !== 'waiting' && trip.status !== 'in_progress')) return;
+    if (!transportServesDistrict(trip, next.districtId)) return;
+    districtTransitionRef.current = true;
+    const transitionSequence = ++districtTransitionSequence.current;
+    transportDistrictSequence.current += 1;
+    worldRef.current?.suspend();
+    const position: CityTransportPosition = {
+      districtId: next.districtId,
+      x: next.x,
+      z: next.z,
+      heading: next.heading,
+    };
+    const progressSequence = ++transportProgressSequence.current;
+    const persist = next.status === 'in_progress'
+      ? api.updateTransport(saveId, trip.id, { action: 'progress', position, progress: next.progress })
+      : Promise.resolve(null);
+    void persist.then((result) => {
+      if (progressSequence !== transportProgressSequence.current || transitionSequence !== districtTransitionSequence.current) return false;
+      if (result) updateActiveTrip(result.trip);
+      return loadDistrict(next.districtId!, true, true);
+    }).catch((reason) => {
+      if (transitionSequence !== districtTransitionSequence.current) return;
+      worldRef.current?.resume();
+      notify(reason instanceof Error ? reason.message : 'Passaggio di quartiere non riuscito', 'error');
+    }).finally(() => {
+      if (transitionSequence === districtTransitionSequence.current) districtTransitionRef.current = false;
+    });
+  }, [loadDistrict, notify, saveId, updateActiveTrip]);
   const handleLifeTelemetry = useCallback((next: CityLifeTelemetry) => setLifeTelemetry(next), []);
   const handleCityClockPersist = useCallback((deltaMinutes: number): Promise<boolean> => {
     return api.advanceCityTime(saveId, deltaMinutes).then((next) => {
@@ -392,9 +572,11 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   }, [saveId, notify, onDashboard]);
   const handleTransportStart = useCallback((trip: CityTransportTrip, position: CityTransportPosition) => {
     const sequence = ++transportMutationSequence.current;
+    const districtSequence = transportDistrictSequence.current;
+    transportProgressSequence.current += 1;
     setTransportBusy(true);
     api.updateTransport(saveId, trip.id, { action: 'start', position }).then((result) => {
-      if (sequence !== transportMutationSequence.current) return;
+      if (sequence !== transportMutationSequence.current || districtSequence !== transportDistrictSequence.current) return;
       if (!transportWaitApplied.current.has(trip.id)) {
         worldRef.current?.addExternalCityMinutes(trip.waitGameMinutes);
         transportWaitApplied.current.add(trip.id);
@@ -402,7 +584,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       updateActiveTrip(result.trip);
       if (result.dashboard) onDashboard(result.dashboard);
     }).catch((reason) => {
-      if (sequence !== transportMutationSequence.current) return;
+      if (sequence !== transportMutationSequence.current || districtSequence !== transportDistrictSequence.current) return;
       startedTransportRef.current = null;
       worldRef.current?.clearTransport();
       notify(reason instanceof Error ? reason.message : 'Avvio del viaggio non riuscito', 'error');
@@ -413,15 +595,16 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const handleTransportProgress = useCallback((trip: CityTransportTrip, position: CityTransportPosition, progress: number) => {
     const sequence = ++transportProgressSequence.current;
     api.updateTransport(saveId, trip.id, { action: 'progress', position, progress }).then((result) => {
-      if (sequence === transportProgressSequence.current) updateActiveTrip(result.trip);
+      if (sequence === transportProgressSequence.current && position.districtId === dataRef.current?.id) updateActiveTrip(result.trip);
     }).catch((reason) => {
-      if (sequence === transportProgressSequence.current && activeTripRef.current?.id === trip.id) {
+      if (sequence === transportProgressSequence.current && position.districtId === dataRef.current?.id && activeTripRef.current?.id === trip.id) {
         notify(reason instanceof Error ? reason.message : 'Salvataggio del viaggio non riuscito', 'error');
       }
     });
   }, [saveId, notify, updateActiveTrip]);
   const handleTransportArrived = useCallback((trip: CityTransportTrip, position: CityTransportPosition) => {
     const sequence = ++transportMutationSequence.current;
+    transportProgressSequence.current += 1;
     setTransportBusy(true);
     api.updateTransport(saveId, trip.id, { action: 'complete', position }).then(async (result) => {
       if (sequence !== transportMutationSequence.current) return;
@@ -435,13 +618,20 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       if (trip.mode === 'automatic') updateGarage(await api.garage(saveId));
       startedTransportRef.current = null;
       worldRef.current?.clearTransport();
+      if (dataRef.current?.id !== trip.destination.districtId) {
+        districtTransitionRef.current = true;
+        const transitionSequence = ++districtTransitionSequence.current;
+        void loadDistrict(trip.destination.districtId, true, true).finally(() => {
+          if (transitionSequence === districtTransitionSequence.current) districtTransitionRef.current = false;
+        });
+      }
       notify(`Destinazione raggiunta: ${trip.destination.name}.`);
     }).catch((reason) => {
       if (sequence === transportMutationSequence.current) notify(reason instanceof Error ? reason.message : 'Arrivo non registrato', 'error');
     }).finally(() => {
       if (sequence === transportMutationSequence.current) setTransportBusy(false);
     });
-  }, [saveId, notify, onDashboard, updateActiveTrip, updateGarage]);
+  }, [saveId, notify, onDashboard, updateActiveTrip, updateGarage, loadDistrict]);
 
   useEffect(() => {
     if (view !== 'explore' || !data || !canvasContainer.current) return;
@@ -526,7 +716,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   useEffect(() => {
     const trip = activeTrip;
-    if (view !== 'explore' || !worldReady || !trip || !navigation || !data || trip.destination.districtId !== data.id) return;
+    if (view !== 'explore' || !worldReady || !trip || !navigation || !data || !transportServesDistrict(trip, data.id)) return;
     if (trip.status !== 'waiting' && trip.status !== 'in_progress') return;
     if (startedTransportRef.current === trip.id) return;
     if (trip.mode === 'automatic' && !garage?.activeVehicleId) return;
@@ -541,15 +731,15 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
 
   useEffect(() => {
     if (view !== 'explore' || !worldReady || garageOpen) return;
-    if (selected) worldRef.current?.focusDestination(selected);
+    if (selected && selected.districtId === data?.id) worldRef.current?.focusDestination(selected);
     else worldRef.current?.clearSelection();
-  }, [selected, view, worldReady, garageOpen]);
+  }, [selected, view, worldReady, garageOpen, data?.id]);
 
   useEffect(() => {
     if (garageOpen && worldReady) worldRef.current?.focusVehicle();
   }, [garageOpen, worldReady, garage?.activeVehicleId]);
 
-  const chooseDestination = useCallback((id: string) => {
+  const chooseDestination = useCallback((id: string, districtId: CityDistrictId) => {
     const current = activeTripRef.current;
     if (current && (current.status === 'waiting' || current.status === 'in_progress')) {
       notify('Completa o annulla il viaggio in corso prima di cambiare destinazione.', 'error');
@@ -561,6 +751,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     }
     setGarageOpen(false);
     setSelectedId(id);
+    setSelectedDistrictId(districtId);
   }, [notify, updateActiveTrip]);
 
   function exploreSelected() {
@@ -581,20 +772,24 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       return;
     }
     setSelectedId(null);
+    setSelectedDistrictId(null);
     worldRef.current?.resetView();
   }
 
   function selectDistrict(id: CityDistrictId) {
+    if (loadingDistrict) return;
     setGarageOpen(false);
     void loadDistrict(id, false);
   }
 
   function openGarage() {
+    if (loadingDistrict) return;
     if (transportRunning) {
       notify('Il garage è disponibile al termine del viaggio in corso.', 'error');
       return;
     }
     setSelectedId(null);
+    setSelectedDistrictId(null);
     if (!data) void loadDistrict('chelsea', true);
     else setView('explore');
     setGarageOpen(true);
@@ -630,7 +825,11 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   }
 
   async function bookTransport(mode: TransportMode) {
-    if (!navigation || !origin || !inspectorDestination) return;
+    if (!planningNavigation || !origin || !inspectorDestination) return;
+    if (mode === 'automatic' && origin.districtId !== inspectorDestination.districtId) {
+      notify('Il trasferimento automatico resta disponibile soltanto nello stesso quartiere: usa taxi o autista.', 'error');
+      return;
+    }
     if (telemetry.driving) {
       notify('Esci dall’automobile prima di prenotare un servizio di trasporto.', 'error');
       return;
@@ -641,7 +840,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
         mode,
         origin,
         destination: inspectorDestination,
-        route: navigation.points,
+        route: planningNavigation.points,
         appointmentId,
       });
       updateActiveTrip(result.trip);
@@ -663,12 +862,14 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
     setAppointmentId(trip.appointmentId);
     setGarageOpen(false);
     startedTransportRef.current = null;
-    if (!data || data.id !== trip.destination.districtId) {
+    const resumeDistrict = trip.position?.districtId ?? trip.origin.districtId;
+    setSelectedId(trip.destination.id);
+    setSelectedDistrictId(trip.destination.districtId);
+    if (!data || data.id !== resumeDistrict) {
       pendingTripRequest.current = { appointmentId: trip.appointmentId ?? '', destination: trip.destination };
-      void loadDistrict(trip.destination.districtId, true);
+      void loadDistrict(resumeDistrict, true, true);
       return;
     }
-    setSelectedId(trip.destination.id);
     setView('explore');
   }
 
@@ -736,21 +937,24 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
   const speed = Math.abs(Math.round(telemetry.driving ? telemetry.speedKmh : transportTelemetry.speedKmh));
   const cityTime = view === 'explore' && worldReady ? lifeTelemetry.timeLabel : formatCityTime(dashboard.save.cityTimeMinutes);
   const panelPosition = transportRunning ? transportTelemetry : telemetry.vehicleId ? telemetry : origin;
+  const transportInterdistrict = activeTrip
+    ? activeTrip.origin.districtId !== activeTrip.destination.districtId
+    : Boolean(origin && inspectorDestination && origin.districtId !== inspectorDestination.districtId);
 
   if (indexError) return <EmptyState icon={<MapIcon size={26} />} title="Mappa città non disponibile" description={indexError} />;
   if (!index) return <LoadingBlock label="Caricamento della geografia locale di New York" />;
 
   return (
     <div className="city-experience">
-      <div className="info-banner"><Info size={17} /><p><strong>Fasi 4–5 · città viva e destinazioni.</strong> Traffico NPC, semafori, pedoni, meteo e interni 3D sono attivi. Le azioni professionali si sbloccano dopo l’arrivo; gli interni OSM e le collezioni NPC non simulate sono dichiarati procedurali.</p></div>
+      <div className="info-banner"><Info size={17} /><p><strong>Fase 6 · routing interquartiere SoHo–Tribeca.</strong> Il navigatore A* usa i dati OSM locali collegati; taxi e autista attraversano il confine con progresso salvato. Chelsea resta esclusa dal routing interquartiere finché manca un corridoio stradale OSM verificato.</p></div>
       <div className="city-toolbar panel">
         <div className="city-view-tabs" role="tablist" aria-label="Vista della città">
           <button role="tab" aria-selected={view === 'map' && !garageOpen} className={cx(view === 'map' && !garageOpen && 'active')} onClick={() => { setGarageOpen(false); setView('map'); }}><MapIcon size={15} /> Mappa generale</button>
           <button role="tab" aria-selected={view === 'explore' && !garageOpen} className={cx(view === 'explore' && !garageOpen && 'active')} disabled={!data} onClick={() => { setGarageOpen(false); setView('explore'); }}><Expand size={15} /> Esplora in 3D</button>
-          <button role="tab" aria-selected={garageOpen} className={cx(garageOpen && 'active')} disabled={transportRunning} onClick={openGarage}><Warehouse size={15} /> Garage</button>
+          <button role="tab" aria-selected={garageOpen} className={cx(garageOpen && 'active')} disabled={transportRunning || loadingDistrict} onClick={openGarage}><Warehouse size={15} /> Garage</button>
         </div>
         <div className="city-district-tabs" aria-label="Quartieri disponibili">
-          {index.districts.map((district) => <button key={district.id} className={cx(districtId === district.id && 'active')} disabled={transportRunning} onClick={() => selectDistrict(district.id)}>{district.name}<span>{district.counts.buildings.toLocaleString('it-IT')} edifici</span></button>)}
+          {index.districts.map((district) => <button key={district.id} className={cx(districtId === district.id && 'active')} disabled={transportRunning || loadingDistrict} onClick={() => selectDistrict(district.id)}>{district.name}<span>{district.counts.buildings.toLocaleString('it-IT')} edifici</span></button>)}
         </div>
         <button className="button button-outline button-small" onClick={() => { worldRef.current?.flushVehicle(); navigate('gallery'); }}><GalleryHorizontalEnd size={14} /> Torna alla galleria</button>
       </div>
@@ -758,19 +962,19 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
       {view === 'map' && !garageOpen ? (
         <div className="city-map-layout">
           <section className="city-map-main panel">
-            <CityStrategicMap index={index} districtId={districtId} destinations={destinations} selectedDestinationId={selectedId} routePoints={navigation?.points ?? null} onDistrictSelect={selectDistrict} onDestinationSelect={chooseDestination} />
+            <CityStrategicMap index={index} districtId={districtId} destinations={catalogDestinations} selectedDestinationId={selectedId} selectedDestinationDistrictId={selectedDistrictId} routePoints={planningNavigation?.points ?? null} onDistrictSelect={selectDistrict} onDestinationSelect={chooseDestination} />
             {loadingDistrict && <div className="city-map-loading"><LoadingBlock label="Caricamento del quartiere e delle destinazioni" /></div>}
           </section>
           <aside className="city-map-sidebar">
             <section className="panel city-district-detail">
-              <span className="eyebrow">NEW YORK · FASE 5</span>
+              <span className="eyebrow">NEW YORK · FASE 6</span>
               <h2>{districtSummary?.name ?? 'Scegli un quartiere'}</h2>
               <p className="city-map-clock"><Clock size={14} /> Orario cittadino · {cityTime}</p>
               {activeTrip && (activeTrip.status === 'waiting' || activeTrip.status === 'in_progress') && <div className="city-map-active-trip" data-trip-id={activeTrip.id}><Navigation size={16} /><div><strong>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</strong><span>{activeTrip.destination.name} · {Math.round(activeTrip.progress * 100)}%</span></div><button className="button button-primary button-small" onClick={resumeTransport}>Riprendi</button></div>}
               <p>{districtSummary ? 'Esplora la geografia reale, guida la tua automobile e raggiunge le destinazioni culturali sulla rete stradale locale.' : 'Seleziona Chelsea, SoHo o Tribeca dalla mappa o dai tab per caricare il relativo dataset locale.'}</p>
               {districtSummary && <div className="city-district-numbers"><div><strong>{districtSummary.counts.buildings.toLocaleString('it-IT')}</strong><span>edifici</span></div><div><strong>{districtSummary.counts.roads.toLocaleString('it-IT')}</strong><span>strade</span></div><div><strong>{districtSummary.counts.pois.toLocaleString('it-IT')}</strong><span>POI OSM</span></div></div>}
               <button className="button button-primary button-full" disabled={!data || loadingDistrict} onClick={() => setView('explore')}><Expand size={15} /> Esplora il quartiere in 3D</button>
-              <button className="button button-outline button-full city-map-garage-button" disabled={transportRunning} onClick={openGarage}><Warehouse size={15} /> Apri il garage</button>
+              <button className="button button-outline button-full city-map-garage-button" disabled={transportRunning || loadingDistrict} onClick={openGarage}><Warehouse size={15} /> Apri il garage</button>
             </section>
             <section className="panel city-how-to">
               <span className="eyebrow">CONTROLLI</span>
@@ -787,7 +991,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
             <label className="city-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cerca galleria, museo, indirizzo…" aria-label="Cerca destinazioni" />{search && <button onClick={() => setSearch('')} aria-label="Cancella ricerca"><X size={13} /></button>}</label>
             <div className="city-kind-filters">{(['all', 'property', 'gallery', 'museum', 'other'] as const).map((kind) => <button key={kind} className={cx(kindFilter === kind && 'active')} onClick={() => setKindFilter(kind)}>{kind === 'all' ? 'Tutti' : kind === 'property' ? 'Immobili' : kind === 'gallery' ? 'Gallerie' : kind === 'museum' ? 'Musei' : 'Altri'}</button>)}</div>
             <div className="city-destination-list">
-              {filteredDestinations.map((destination) => <button key={destination.id} data-destination-id={destination.id} data-entity-id={destination.entityId ?? ''} data-experience-type={destination.experience?.type ?? ''} className={cx('city-destination-card', selectedId === destination.id && 'active')} onClick={() => chooseDestination(destination.id)}><span className={cx('city-destination-kind', `kind-${destination.kind}`)}>{destination.kindLabel}</span><strong>{destination.name}</strong><small>{destination.address || `${destination.lat.toFixed(5)}, ${destination.lon.toFixed(5)}`}</small>{destination.simulated && <em>Posizione di gioco simulata</em>}</button>)}
+              {filteredDestinations.map((destination) => <button key={`${destination.districtId}:${destination.id}`} data-destination-id={destination.id} data-district-id={destination.districtId} data-entity-id={destination.entityId ?? ''} data-experience-type={destination.experience?.type ?? ''} className={cx('city-destination-card', selectedId === destination.id && selectedDistrictId === destination.districtId && 'active')} onClick={() => chooseDestination(destination.id, destination.districtId)}><span className={cx('city-destination-kind', `kind-${destination.kind}`)}>{destination.kindLabel} · {CITY_DISTRICT_NAMES[destination.districtId]}</span><strong>{destination.name}</strong><small>{destination.address || `${destination.lat.toFixed(5)}, ${destination.lon.toFixed(5)}`}</small>{destination.simulated && <em>Posizione di gioco simulata</em>}</button>)}
               {filteredDestinations.length === 0 && <EmptyState title="Nessuna destinazione" description="Modifica la ricerca o il filtro per vedere altri luoghi." />}
             </div>
           </aside>}
@@ -804,18 +1008,18 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
               <small>Zone near/middle/far · aderenza {Math.round(lifeTelemetry.grip * 100)}% · visibilità {Math.round(lifeTelemetry.visibility)} m</small>
             </div>}
             {activeVehicle && !transportRunning && <button className="city-vehicle-entry" disabled={!worldReady || garageBusy} onClick={() => telemetry.driving ? worldRef.current?.exitActiveVehicle() : worldRef.current?.enterActiveVehicle()}><KeyRound size={14} />{telemetry.driving ? 'Esci dall’auto · E' : `Guida ${activeSpecs?.name ?? 'auto'} · E`}</button>}
-            {nearbyDestination && !transportRunning && !garageOpen && <button className="city-nearby-destination" data-nearby-destination={nearbyDestination.id} onClick={() => { setSelectedId(nearbyDestination.id); openDestinationExperience(nearbyDestination, true); }}><DoorOpen size={15} /><span>Destinazione vicina<strong>{nearbyDestination.name}</strong></span><b>{nearbyDestination.experience?.entryLabel}</b></button>}
-            {(telemetry.driving || garageOpen) && telemetry.vehicleId && <div className="city-drive-hud" data-x={telemetry.x} data-z={telemetry.z} data-heading={telemetry.heading} data-speed={telemetry.speedKmh} data-gear={telemetry.gear}>
+            {nearbyDestination && !transportRunning && !garageOpen && <button className="city-nearby-destination" data-nearby-destination={nearbyDestination.id} onClick={() => { setSelectedId(nearbyDestination.id); setSelectedDistrictId(nearbyDestination.districtId); openDestinationExperience(nearbyDestination, true); }}><DoorOpen size={15} /><span>Destinazione vicina<strong>{nearbyDestination.name}</strong></span><b>{nearbyDestination.experience?.entryLabel}</b></button>}
+            {(telemetry.driving || garageOpen) && telemetry.vehicleId && <div className="city-drive-hud" data-x={telemetry.x} data-z={telemetry.z} data-heading={telemetry.heading} data-speed={telemetry.speedKmh} data-gear={telemetry.gear} data-district-id={telemetry.districtId ?? ''}>
               <div className="city-speed-block"><Gauge size={17} /><strong className="city-speed-value">{speed}</strong><span>km/h</span><b>{telemetry.gear}</b></div>
               <span>{activeSpecs?.brand} {activeSpecs?.name}</span>
               <small className={cx(telemetry.collision && 'collision')}>{telemetry.collision ? COLLISION_LABELS[telemetry.collision] : telemetry.parkingLabel}</small>
             </div>}
-            {transportRunning && activeTrip && <div className="city-transport-hud" data-trip-id={activeTrip.id} data-status={transportTelemetry.status} data-progress={transportTelemetry.progress} data-speed={transportTelemetry.speedKmh}>
+            {transportRunning && activeTrip && <div className="city-transport-hud" data-trip-id={activeTrip.id} data-status={transportTelemetry.status} data-progress={transportTelemetry.progress} data-speed={transportTelemetry.speedKmh} data-district-id={transportTelemetry.districtId ?? ''}>
               <div><Navigation size={15} /><strong>{TRANSPORT_MODE_LABELS[activeTrip.mode]}</strong><span>{Math.round(transportTelemetry.progress * 100)}%</span></div>
               <i><b style={{ width: `${transportTelemetry.progress * 100}%` }} /></i>
               {transportGuidance?.instruction && <p className="city-transport-next"><Navigation size={12} /><span>Tra {Math.round(transportGuidance.distanceToInstruction)} m</span><strong>{transportGuidance.instruction.text}</strong></p>}
               <p><span>{speed} km/h</span><span>{transportTelemetry.status === 'waiting' ? 'Veicolo in arrivo' : `${Math.ceil(transportTelemetry.remainingSeconds)} s al termine`}</span></p>
-              <div className="city-transport-hud-actions"><button onClick={() => navigate('agenda')}>Agenda</button><button onClick={() => navigate('people')}>Messaggi</button><button onClick={() => worldRef.current?.skipTransport()}>Salta</button></div>
+              <div className="city-transport-hud-actions"><button onClick={() => navigate('agenda')}>Agenda</button><button onClick={() => navigate('people')}>Messaggi</button><button disabled={loadingDistrict} onClick={() => worldRef.current?.skipTransport()}>Salta</button></div>
             </div>}
             <div className="city-camera-controls" aria-label="Telecamere"><Camera size={15} />{cameraModes.map((mode) => <button key={mode} className={cx(cameraMode === mode && 'active')} onClick={() => changeCamera(mode)}>{CITY_CAMERA_LABELS[mode]}</button>)}</div>
             <div className="city-viewport-actions">{!telemetry.driving && !transportRunning && <><button className="icon-button" onClick={() => worldRef.current?.zoom(0.8)} aria-label="Ingrandisci"><Plus size={17} /></button><button className="icon-button" onClick={() => worldRef.current?.zoom(1.25)} aria-label="Riduci"><Minus size={17} /></button></>}<button className="icon-button" onClick={resetWorld} aria-label={telemetry.driving ? 'Riposiziona veicolo' : 'Reimposta vista'}><RotateCcw size={16} /></button></div>
@@ -841,7 +1045,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
             </> : <EmptyState icon={<Car size={25} />} title="Nessuna automobile" description="Scegli un modello dal catalogo e acquistalo per generare il relativo modello 3D sulla strada." />}
           </aside> : <aside className="panel city-inspector">
             {inspectorDestination ? <>
-              <header className="city-panel-header"><div><span className="eyebrow">DESTINAZIONE SELEZIONATA</span><h3>{inspectorDestination.name}</h3></div><button className="icon-button" disabled={transportRunning} onClick={() => activeTrip ? dismissTransport() : setSelectedId(null)} aria-label="Chiudi destinazione"><X size={16} /></button></header>
+              <header className="city-panel-header"><div><span className="eyebrow">DESTINAZIONE SELEZIONATA</span><h3>{inspectorDestination.name}</h3></div><button className="icon-button" disabled={transportRunning || loadingDistrict} onClick={() => { if (activeTrip) dismissTransport(); else { setSelectedId(null); setSelectedDistrictId(null); } }} aria-label="Chiudi destinazione"><X size={16} /></button></header>
               <span className={cx('city-inspector-kind', `kind-${inspectorDestination.kind}`)}>{inspectorDestination.kindLabel}</span>
               <p className="city-inspector-address"><MapPin size={14} /> {inspectorDestination.address || `${inspectorDestination.lat.toFixed(5)}, ${inspectorDestination.lon.toFixed(5)}`}</p>
               <p className="city-inspector-description">{inspectorDestination.description}</p>
@@ -853,7 +1057,7 @@ export function CityExperience({ dashboard, properties, navigate, notify, onDash
               {access && <div className="city-access-card"><span className="eyebrow">ACCESSO ALLA RETE STRADALE</span><strong>{Math.round(access.distance)} m dal nodo OSM più vicino</strong><span>Nodo {access.node.id} · {access.node.lon.toFixed(5)}, {access.node.lat.toFixed(5)}</span><small>Il navigatore A* usa questo accesso e mostra il percorso completo nel pannello trasporti.</small></div>}
               {selected && !activeTrip && <button className="button button-primary button-full" onClick={exploreSelected}><Expand size={15} /> Centra la vista 3D</button>}
               {selected?.kind === 'property' && selected.status !== 'available' && <button className="button button-outline button-full" onClick={() => navigate('gallery')}><Building2 size={15} /> Gestisci la mia galleria</button>}
-              <CityTransportPanel navigation={navigation} origin={origin} destination={inspectorDestination} position={panelPosition} activeTrip={activeTrip} telemetry={transportTelemetry} running={transportRunning} busy={transportBusy} hasPersonalVehicle={Boolean(activeVehicle)} error={routeError} appointmentId={appointmentId ?? activeTrip?.appointmentId ?? null} onNavigate={startNavigation} onBook={(mode) => void bookTransport(mode)} onResume={resumeTransport} onSkip={() => worldRef.current?.skipTransport()} onCancel={() => void cancelTransport()} onDismiss={dismissTransport} onOpenAppointment={() => navigate('agenda')} onEnter={() => openDestinationExperience(inspectorDestination, true)} />
+              <CityTransportPanel navigation={navigation} origin={origin} destination={inspectorDestination} position={panelPosition} activeTrip={activeTrip} telemetry={transportTelemetry} running={transportRunning} busy={transportBusy || loadingDistrict} hasPersonalVehicle={Boolean(activeVehicle)} error={routeError} appointmentId={appointmentId ?? activeTrip?.appointmentId ?? null} interdistrict={transportInterdistrict} onNavigate={startNavigation} onBook={(mode) => void bookTransport(mode)} onResume={resumeTransport} onSkip={() => worldRef.current?.skipTransport()} onCancel={() => void cancelTransport()} onDismiss={dismissTransport} onOpenAppointment={() => navigate('agenda')} onEnter={() => openDestinationExperience(inspectorDestination, true)} />
             </> : <EmptyState icon={<MapPin size={25} />} title="Seleziona un luogo" description="Clicca un marker nella scena o una destinazione nell’elenco per vedere dettagli e accesso stradale." />}
             <div className="city-inspector-footer"><span className="eyebrow">FONTE GEOGRAFICA</span><p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · ODbL 1.0</p><small>Estratto locale {data?.source.osmTimestamp?.slice(0, 10) ?? 'non disponibile'} · geometria procedurale originale</small></div>
           </aside>}

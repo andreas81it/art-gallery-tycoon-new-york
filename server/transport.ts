@@ -4,8 +4,11 @@ import {
   CITY_APPOINTMENT_KINDS,
   CITY_DESTINATION_LABELS,
   CITY_DISTRICT_IDS,
+  CITY_DISTRICT_PROJECTIONS,
+  CITY_ROUTING_DISTRICT_IDS,
   CITY_EXPERIENCE_TYPES,
   CITY_INTERIOR_TYPES,
+  projectCityPoint,
   type CityAppointmentKind,
   type CityDestination,
   type CityDestinationExperience,
@@ -18,6 +21,7 @@ import {
   isTransportMode,
   quoteTransport,
   TRANSPORT_MODE_LABELS,
+  transportDistrictIds,
   type CityTransportPosition,
   type CityTransportRoutePoint,
   type CityTransportTrip,
@@ -132,6 +136,12 @@ export function parseTransportRoute(value: unknown): CityTransportRoutePoint[] {
   if (!Array.isArray(value) || value.length < 2 || value.length > 5000) throw new TransportError(400, 'Il percorso deve contenere da 2 a 5.000 punti');
   const route = value.map((item, index) => {
     const point = record(item, `Punto ${index + 1} del percorso`);
+    const districtId = point.districtId === undefined || point.districtId === null
+      ? undefined
+      : text(point.districtId, `Distretto del punto ${index + 1}`, 40, 1) as CityDistrictId;
+    if (districtId && !(CITY_DISTRICT_IDS as readonly string[]).includes(districtId)) throw new TransportError(400, `Distretto non valido al punto ${index + 1}`);
+    const nodeId = point.nodeId === undefined || point.nodeId === null ? undefined : finite(point.nodeId, `Nodo del punto ${index + 1}`, 0, Number.MAX_SAFE_INTEGER);
+    if (nodeId !== undefined && !Number.isInteger(nodeId)) throw new TransportError(400, `Nodo non valido al punto ${index + 1}`);
     return {
       x: finite(point.x, 'Coordinata X del percorso', -100000, 100000),
       z: finite(point.z, 'Coordinata Z del percorso', -100000, 100000),
@@ -140,6 +150,8 @@ export function parseTransportRoute(value: unknown): CityTransportRoutePoint[] {
       roadName: text(point.roadName, 'Strada del percorso', 180),
       distance: finite(point.distance, 'Distanza progressiva', 0, 200000),
       durationSeconds: finite(point.durationSeconds, 'Durata progressiva', 0, 86400),
+      nodeId,
+      districtId,
     };
   });
   let geometricDistance = 0;
@@ -170,10 +182,35 @@ export function parseTransportRoute(value: unknown): CityTransportRoutePoint[] {
   return route;
 }
 
-function parsePosition(value: unknown, districtId: CityDistrictId): CityTransportPosition {
+function validateTransportDistricts(origin: CityDestination, destination: CityDestination, route: CityTransportRoutePoint[]): CityDistrictId[] {
+  const crossDistrict = origin.districtId !== destination.districtId;
+  if (crossDistrict && (!(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(origin.districtId) || !(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(destination.districtId))) {
+    throw new TransportError(400, 'Il routing interquartiere è disponibile soltanto tra SoHo e Tribeca');
+  }
+  if (crossDistrict && route.some((point) => !point.districtId)) throw new TransportError(400, 'Ogni punto del percorso interquartiere deve indicare il proprio quartiere');
+  if (crossDistrict && route.some((point) => !point.districtId || !(CITY_ROUTING_DISTRICT_IDS as readonly string[]).includes(point.districtId))) {
+    throw new TransportError(400, 'Il routing interquartiere è disponibile soltanto tra SoHo e Tribeca');
+  }
+  const firstDistrict = route[0].districtId ?? origin.districtId;
+  const lastDistrict = route[route.length - 1].districtId ?? destination.districtId;
+  if (firstDistrict !== origin.districtId || lastDistrict !== destination.districtId) throw new TransportError(400, 'Il percorso non collega il quartiere di origine a quello di destinazione');
+  const districtIds = transportDistrictIds({ origin, destination, route });
+  if (!crossDistrict && districtIds.some((districtId) => districtId !== origin.districtId)) throw new TransportError(400, 'Un percorso locale non può cambiare quartiere');
+  return districtIds;
+}
+
+function endpointPosition(point: CityTransportRoutePoint, districtId: CityDistrictId, heading: number): CityTransportPosition {
+  return {
+    districtId,
+    ...projectCityPoint(point.lon, point.lat, CITY_DISTRICT_PROJECTIONS[districtId]),
+    heading,
+  };
+}
+
+function parsePosition(value: unknown, districtIds: readonly CityDistrictId[]): CityTransportPosition {
   const input = record(value, 'Posizione del trasporto');
-  const positionDistrict = text(input.districtId, 'Quartiere della posizione', 40, 1);
-  if (positionDistrict !== districtId) throw new TransportError(400, 'Il veicolo non può cambiare quartiere durante questo percorso');
+  const districtId = text(input.districtId, 'Quartiere della posizione', 40, 1) as CityDistrictId;
+  if (!districtIds.includes(districtId)) throw new TransportError(400, 'Il veicolo si trova in un quartiere non incluso nel percorso');
   return {
     districtId,
     x: finite(input.x, 'Posizione X', -100000, 100000),
@@ -183,15 +220,19 @@ function parsePosition(value: unknown, districtId: CityDistrictId): CityTranspor
 }
 
 function mapTrip(row: Row): CityTransportTrip {
+  const origin = JSON.parse(String(row.origin_json)) as CityDestination;
+  const destination = JSON.parse(String(row.destination_json)) as CityDestination;
+  const route = JSON.parse(String(row.route_json)) as CityTransportRoutePoint[];
   return {
     id: String(row.id),
     mode: String(row.mode) as TransportMode,
     status: String(row.status) as TransportStatus,
     appointmentId: row.appointment_id === null ? null : String(row.appointment_id),
     vehicleId: row.vehicle_id === null ? null : String(row.vehicle_id),
-    origin: JSON.parse(String(row.origin_json)) as CityDestination,
-    destination: JSON.parse(String(row.destination_json)) as CityDestination,
-    route: JSON.parse(String(row.route_json)) as CityTransportRoutePoint[],
+    origin,
+    destination,
+    route,
+    districtIds: transportDistrictIds({ origin, destination, route }),
     distance: Number(row.distance),
     durationSeconds: Number(row.duration_seconds),
     cost: Number(row.cost),
@@ -241,8 +282,9 @@ export function createTransportTrip(database: DatabaseSync, saveId: string, body
   if (!isTransportMode(mode)) throw new TransportError(400, 'Modalità di trasporto non valida');
   const origin = parseTransportDestination(input.origin, 'Origine');
   const destination = parseTransportDestination(input.destination);
-  if (origin.districtId !== destination.districtId) throw new TransportError(400, 'Questo percorso è disponibile all’interno dello stesso quartiere caricato');
   const route = parseTransportRoute(input.route);
+  validateTransportDistricts(origin, destination, route);
+  if (mode === 'automatic' && origin.districtId !== destination.districtId) throw new TransportError(409, 'Il trasferimento automatico resta disponibile soltanto nello stesso quartiere: usa taxi o autista per il percorso interquartiere');
   const appointmentId = input.appointmentId === null || input.appointmentId === undefined || input.appointmentId === ''
     ? null
     : text(input.appointmentId, 'Appuntamento', 100, 1);
@@ -310,33 +352,28 @@ export function updateTransportTrip(database: DatabaseSync, saveId: string, trip
     if (!row) throw new TransportError(404, 'Viaggio non trovato');
     const trip = mapTrip(row);
     if (trip.status === 'completed' || trip.status === 'cancelled') throw new TransportError(409, 'Questo viaggio è già concluso');
-    const destinationPosition: CityTransportPosition = {
-      districtId: trip.destination.districtId,
-      x: trip.route[trip.route.length - 1].x,
-      z: trip.route[trip.route.length - 1].z,
-      heading: trip.position?.heading ?? 0,
-    };
+    const destinationPosition = endpointPosition(trip.route[trip.route.length - 1], trip.destination.districtId, trip.position?.heading ?? 0);
+    const districtIds = transportDistrictIds(trip);
     if (action === 'start') {
       if (trip.status !== 'waiting') throw new TransportError(409, 'Il veicolo è già in viaggio');
-      const position = input.position === undefined ? {
-        districtId: trip.origin.districtId,
-        x: trip.route[0].x,
-        z: trip.route[0].z,
-        heading: 0,
-      } satisfies CityTransportPosition : parsePosition(input.position, trip.origin.districtId);
+      const position = input.position === undefined
+        ? endpointPosition(trip.route[0], trip.origin.districtId, 0)
+        : parsePosition(input.position, districtIds);
+      if (position.districtId !== trip.origin.districtId) throw new TransportError(400, 'Il viaggio deve iniziare dal quartiere di origine');
       database.prepare("UPDATE city_transports SET status = 'in_progress', position_json = ?, updated_at = ? WHERE id = ?")
         .run(JSON.stringify(position), now, tripId);
       addGameMinutes(database, saveId, trip.waitGameMinutes, now);
       updateAppointmentTravel(database, saveId, trip.appointmentId, 'in_progress');
     } else if (action === 'progress') {
       if (trip.status !== 'in_progress') throw new TransportError(409, 'Il viaggio non è in corso');
-      const position = parsePosition(input.position, trip.destination.districtId);
+      const position = parsePosition(input.position, districtIds);
       const progress = finite(input.progress, 'Avanzamento del viaggio', 0, 1);
       if (progress + 0.001 < trip.progress) throw new TransportError(400, 'L’avanzamento del viaggio non può tornare indietro');
       database.prepare('UPDATE city_transports SET progress = ?, position_json = ?, updated_at = ? WHERE id = ?')
         .run(progress, JSON.stringify(position), now, tripId);
     } else if (action === 'complete') {
-      const position = input.position === undefined ? destinationPosition : parsePosition(input.position, trip.destination.districtId);
+      const position = input.position === undefined ? destinationPosition : parsePosition(input.position, districtIds);
+      if (position.districtId !== trip.destination.districtId) throw new TransportError(400, 'Il viaggio può concludersi soltanto nel quartiere di destinazione');
       const minutes = trip.travelGameMinutes + (trip.status === 'waiting' ? trip.waitGameMinutes : 0);
       database.prepare("UPDATE city_transports SET status = 'completed', progress = 1, position_json = ?, updated_at = ? WHERE id = ?")
         .run(JSON.stringify(position), now, tripId);

@@ -119,6 +119,7 @@ export type VehicleCollisionKind = 'building' | 'road' | 'bounds' | 'vehicle' | 
 
 export interface CityVehicleTelemetry {
   vehicleId: string | null;
+  districtId: CityDistrictId | null;
   driving: boolean;
   speedKmh: number;
   gear: 'P' | 'R' | 'N' | 'D';
@@ -133,6 +134,7 @@ export interface CityVehicleTelemetry {
 
 export const EMPTY_VEHICLE_TELEMETRY: CityVehicleTelemetry = {
   vehicleId: null,
+  districtId: null,
   driving: false,
   speedKmh: 0,
   gear: 'P',

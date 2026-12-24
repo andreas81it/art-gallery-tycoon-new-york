@@ -1,5 +1,13 @@
 export const CITY_DISTRICT_IDS = ['chelsea', 'soho', 'tribeca'] as const;
 export type CityDistrictId = typeof CITY_DISTRICT_IDS[number];
+export const CITY_ROUTING_DISTRICT_IDS = ['soho', 'tribeca'] as const;
+export const CITY_ROUTING_BOUNDARY_LAT = 40.7185;
+export type CityRoutingDistrictId = typeof CITY_ROUTING_DISTRICT_IDS[number];
+export const CITY_DISTRICT_NAMES: Record<CityDistrictId, string> = {
+  chelsea: 'Chelsea',
+  soho: 'SoHo',
+  tribeca: 'Tribeca',
+};
 
 export type CityNode = [id: number, x: number, z: number, lon: number, lat: number];
 
@@ -55,6 +63,12 @@ export interface CityProjection {
   metersPerDegreeLat: number;
 }
 
+export const CITY_DISTRICT_PROJECTIONS: Record<CityDistrictId, CityProjection> = {
+  chelsea: { referenceLon: -74.0014, referenceLat: 40.7465, metersPerDegreeLon: 84336.573, metersPerDegreeLat: 110540 },
+  soho: { referenceLon: -74.003, referenceLat: 40.7233, metersPerDegreeLon: 84365.987, metersPerDegreeLat: 110540 },
+  tribeca: { referenceLon: -74.0086, referenceLat: 40.7163, metersPerDegreeLon: 84374.859, metersPerDegreeLat: 110540 },
+};
+
 export interface CityDistrictSource {
   name: 'OpenStreetMap';
   copyright: string;
@@ -85,6 +99,23 @@ export interface CityDistrictData {
   buildings: CityBuilding[];
   areas: CityArea[];
   pois: CityPoi[];
+}
+
+export type CityRoadNetworkData = Pick<CityDistrictData, 'nodes' | 'roads'>;
+
+export interface CityRoutingData extends CityRoadNetworkData {
+  version: 1;
+  districtIds: CityRoutingDistrictId[];
+  bounds: CityDistrictData['bounds'];
+  projection: CityProjection;
+  nodeDistricts: Record<string, CityDistrictId>;
+  source: CityDistrictSource;
+  counts: {
+    nodes: number;
+    roads: number;
+    sharedNodes: number;
+    sharedRoads: number;
+  };
 }
 
 export interface CityDistrictSummary {
@@ -163,6 +194,18 @@ export function projectCityPoint(lon: number, lat: number, projection: CityProje
     x: (lon - projection.referenceLon) * projection.metersPerDegreeLon,
     z: (projection.referenceLat - lat) * projection.metersPerDegreeLat,
   };
+}
+
+export function unprojectCityPoint(point: CityPoint, projection: CityProjection): { lon: number; lat: number } {
+  return {
+    lon: projection.referenceLon + point.x / projection.metersPerDegreeLon,
+    lat: projection.referenceLat - point.z / projection.metersPerDegreeLat,
+  };
+}
+
+export function convertCityPoint(point: CityPoint, from: CityProjection, to: CityProjection): CityPoint {
+  const geographic = unprojectCityPoint(point, from);
+  return projectCityPoint(geographic.lon, geographic.lat, to);
 }
 
 export function cityDistrictContains(district: Pick<CityDistrictData, 'bounds'>, lon: number, lat: number, margin = 0): boolean {

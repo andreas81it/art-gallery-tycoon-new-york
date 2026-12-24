@@ -10,6 +10,8 @@ export interface CityTransportRoutePoint extends CityPoint {
   roadName: string;
   distance: number;
   durationSeconds: number;
+  nodeId?: number;
+  districtId?: CityDistrictId;
 }
 
 export interface CityTransportPosition extends CityPoint {
@@ -26,6 +28,7 @@ export interface CityTransportTrip {
   origin: CityDestination;
   destination: CityDestination;
   route: CityTransportRoutePoint[];
+  districtIds?: CityDistrictId[];
   distance: number;
   durationSeconds: number;
   cost: number;
@@ -39,8 +42,22 @@ export interface CityTransportTrip {
   updatedAt: string;
 }
 
+export function transportDistrictIds(trip: Pick<CityTransportTrip, 'origin' | 'destination' | 'route' | 'districtIds'>): CityDistrictId[] {
+  if (trip.districtIds && trip.districtIds.length > 0) return trip.districtIds;
+  return [...new Set([
+    trip.origin.districtId,
+    ...trip.route.map((point) => point.districtId).filter((districtId): districtId is CityDistrictId => Boolean(districtId)),
+    trip.destination.districtId,
+  ])];
+}
+
+export function transportServesDistrict(trip: Pick<CityTransportTrip, 'origin' | 'destination' | 'route' | 'districtIds'>, districtId: CityDistrictId): boolean {
+  return transportDistrictIds(trip).includes(districtId);
+}
+
 export interface CityTransportTelemetry {
   tripId: string | null;
+  districtId: CityDistrictId | null;
   mode: TransportMode | null;
   status: TransportStatus | null;
   speedKmh: number;
@@ -61,6 +78,7 @@ export interface TransportQuote {
 
 export const EMPTY_TRANSPORT_TELEMETRY: CityTransportTelemetry = {
   tripId: null,
+  districtId: null,
   mode: null,
   status: null,
   speedKmh: 0,
